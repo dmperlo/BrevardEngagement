@@ -335,6 +335,14 @@
    */
   var HOMESCHOOL_HEX_GEOMETRY_FALLBACK = null;
   /**
+   * Synthetic "filler" hex geometries (hexKey → Polygon) generated from the
+   * student-hex grid so the boundary sandbox map has no swiss-cheese holes
+   * where no students happen to live. These keys are prefixed `empty:` and
+   * contribute 0 students to every aggregation; they exist solely to make
+   * lasso/paintbrush selections look contiguous. Built once after the
+   * student-hex index loads (see `buildEmptyHexGeometryMesh`). */
+  var EMPTY_HEX_GEOMETRY = null;
+  /**
    * Per-hex arrays of sandbox detail rows for homeschool students (`studentHexKey` → rows).
    * Built from homeschool GeoJSON when layers refresh.
    */
@@ -366,37 +374,308 @@
   /** { source, id } for assignment outline emphasis when a school is chosen from the dropdown. */
   var selectedAssignmentBoundary = null;
 
-  /** Scenario Testing: merged K–8 tool state (middle MS + feeder checkboxes). */
+  /** Scenario Testing: consolidated tool state. `scenarioMiddleMsid` is kept as the variable
+   *  name for backward compatibility but actually represents the "base receiving school" MSID,
+   *  which can now be any traditional school with an assignment boundary (not just middle/Jr-Sr). */
   var scenarioSchoolByMsid = null;
   var scenarioMiddleMsid = null;
   var scenarioLastFeederRows = [];
   var scenarioFeederChecked = {};
+  /** When true, the candidate-schools list is restricted to existing matriculation feeder
+   *  chain members of the base school; the "Complete merger" control becomes visible. */
+  var scenarioUseFeederChainOnly = false;
+  /** MSIDs the user has explicitly added to the contributing-schools list via the
+   *  "Add another school" search input. Only honored when scenarioUseFeederChainOnly is
+   *  false (turning on feeder-chain mode clears this list). Order preserves insert order. */
+  var scenarioUserAddedFeederMsids = [];
+  /** Per-(school × grade) toggles for non-base contributing schools. The base school's grades
+   *  are implicitly always on. Shape: { [msid]: { [gradeCanon]: boolean } } */
+  var scenarioGradeCheckedByMsid = Object.create(null);
   /** MSIDs last given map feature-state `scenarioFeeder`; cleared before each update. */
   var lastScenarioFeederHighlightMsids = [];
   /** `{ source, id }` for assignment polygon `feature-state: scenarioRelevant`; cleared in scenario or when leaving the view. */
   var lastScenarioBoundaryRelevant = [];
-  /** When true, each selected elementary counts at 100%; when false (default), use flow proportion × enrollment. */
+  /** When true, each selected school counts at 100%; when false, use flow proportion × enrollment.
+   *  Only meaningful when scenarioUseFeederChainOnly is also true. */
   var scenarioCompleteMerger = false;
   /** Set to false to restore the single aggregated bar chart on the Scenario page. */
   var SCENARIO_USE_STACKED_ENROLLMENT_CHART = true;
+  /** Cached schools FeatureCollection passed to runScenarioForMiddleMsid; needed when toggling feeder-chain mode. */
+  var scenarioCachedSchoolsFc = null;
+
+  /** Default school year for the by-grade summary table when no bar is hovered/locked. */
+  var SCENARIO_GRADE_SUMMARY_DEFAULT_LABEL = "2025-26";
+  /** Bar currently under the mouse cursor in the stacked enrollment chart (period label). */
+  var scenarioGradeSummaryHoverLabel = null;
+  /** Bar currently click-locked in the stacked enrollment chart (period label). */
+  var scenarioGradeSummaryLockedLabel = null;
+
+  /** Fixed palette for the up-to-5 sandbox boundaries. Distinct hues with similar saturation. */
+  var SANDBOX_BOUNDARY_PALETTE = [
+    { id: "b1", fill: "#84cc16", outline: "#65a30d" }, /* lime */
+    { id: "b2", fill: "#06b6d4", outline: "#0e7490" }, /* cyan */
+    { id: "b3", fill: "#f97316", outline: "#c2410c" }, /* orange */
+    { id: "b4", fill: "#a855f7", outline: "#7e22ce" }, /* violet */
+    { id: "b5", fill: "#ec4899", outline: "#be185d" }  /* pink */
+  ];
+  var SANDBOX_MAX_BOUNDARIES = 5;
+
   /**
-   * Boundary Sandbox: user-selected student hex keys (string) → true. Survives tab changes.
-   * `confirmed` reserved for lasso/confirm flow (Milestone 1+).
+   * Boundary Sandbox state. Now supports up to 5 simultaneous, non-overlapping boundaries.
+   * Each entry in `boundaries` owns its own selectedHexKeys, confirmedHexKeysSnapshot,
+   * gradeToggles, attendanceTypeToggles, schoolListExpanded, lassoRegionFootprintFeature,
+   * baseMsid, color, and name. `selectionConfirmed` is treated as always-on (legacy field).
+   *
+   * For backward compatibility with the large body of single-selection code, the legacy
+   * single-selection properties (`selectedHexKeys`, `confirmedHexKeysSnapshot`,
+   * `gradeToggles`, `attendanceTypeToggles`, `schoolListExpanded`, `lassoRegionFootprintFeature`,
+   * `selectionConfirmed`) are exposed as Object.defineProperty getters/setters that proxy
+   * onto the currently active boundary. Code that reads/writes these continues to work.
    */
   var BOUNDARY_SANDBOX = {
-    selectedHexKeys: Object.create(null),
-    selectionConfirmed: false,
-    /** Copy of `selectedHexKeys` at last Confirm; drives sidebar stats while the map selection is edited. */
-    confirmedHexKeysSnapshot: Object.create(null),
-    /** @type {Object<string, boolean|undefined>} canonical grade key (e.g. "K", "07") → include in att/zoned/demographics */
-    gradeToggles: Object.create(null),
-    /** @type {Object<string, boolean|undefined>} `zonedTraditional` | `otherTraditional` | `charter` | `choice` → include in att/zoned/demographics (after grade filter) */
-    attendanceTypeToggles: Object.create(null),
-    /** @type {{ attendance: boolean, zoned: boolean }} */
-    schoolListExpanded: { attendance: false, zoned: false },
-    /** Single Polygon/MultiPolygon for lasso tint/outline; grows via turf.union (select), shrinks via turf.difference (erase). */
-    lassoRegionFootprintFeature: null,
+    /** @type {Array<{id:string, name:string, color:string, outline:string, baseMsid:number|null, selectedHexKeys:Object<string,boolean>, confirmedHexKeysSnapshot:Object<string,boolean>, gradeToggles:Object<string,boolean|undefined>, attendanceTypeToggles:Object<string,boolean|undefined>, schoolListExpanded:{attendance:boolean,zoned:boolean}, lassoRegionFootprintFeature:Object|null }>} */
+    boundaries: [],
+    /** @type {string|null} */
+    activeBoundaryId: null,
   };
+
+  /** @returns {Object|null} */
+  function sandboxActiveBoundary() {
+    if (!BOUNDARY_SANDBOX.boundaries.length) return null;
+    var id = BOUNDARY_SANDBOX.activeBoundaryId;
+    if (!id) return BOUNDARY_SANDBOX.boundaries[0];
+    for (var i = 0; i < BOUNDARY_SANDBOX.boundaries.length; i++) {
+      if (BOUNDARY_SANDBOX.boundaries[i].id === id) {
+        return BOUNDARY_SANDBOX.boundaries[i];
+      }
+    }
+    return BOUNDARY_SANDBOX.boundaries[0];
+  }
+
+  /** Returns the FIRST boundary that currently owns `hexKey`, or null.
+   *  Hexes may now be owned by multiple boundaries simultaneously when the
+   *  owners' enabled grade ranges do not overlap (see `sandboxBoundariesOwningHex`).
+   *  Legacy callers that only need to know "is this hex used somewhere" still
+   *  work with the single-owner return. */
+  function sandboxBoundaryOwningHex(hexKey) {
+    if (!hexKey) return null;
+    for (var i = 0; i < BOUNDARY_SANDBOX.boundaries.length; i++) {
+      if (BOUNDARY_SANDBOX.boundaries[i].selectedHexKeys[hexKey]) {
+        return BOUNDARY_SANDBOX.boundaries[i];
+      }
+    }
+    return null;
+  }
+
+  /** Returns all boundaries that currently own `hexKey` (zero or more). */
+  function sandboxBoundariesOwningHex(hexKey) {
+    var out = [];
+    if (!hexKey) return out;
+    for (var i = 0; i < BOUNDARY_SANDBOX.boundaries.length; i++) {
+      if (BOUNDARY_SANDBOX.boundaries[i].selectedHexKeys[hexKey]) {
+        out.push(BOUNDARY_SANDBOX.boundaries[i]);
+      }
+    }
+    return out;
+  }
+
+  /** Returns the first boundary owning `hexKey` whose id is NOT `excludeId`,
+   *  or null. Used to repaint the hex when one owner removes it. */
+  function sandboxBoundaryOwningHexExcluding(hexKey, excludeId) {
+    if (!hexKey) return null;
+    for (var i = 0; i < BOUNDARY_SANDBOX.boundaries.length; i++) {
+      var b = BOUNDARY_SANDBOX.boundaries[i];
+      if (b.id === excludeId) continue;
+      if (b.selectedHexKeys[hexKey]) return b;
+    }
+    return null;
+  }
+
+  /** Fixed K-12 list shown in the per-boundary grade-chip strip. PK and NG
+   *  are intentionally excluded from the chip UI. (Aggregation paths still
+   *  count their underlying students unless the user toggles them off.) */
+  var SANDBOX_FIXED_GRADE_CHIPS = [
+    "K", "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12"
+  ];
+
+  /** Returns the set of grade codes (from SANDBOX_FIXED_GRADE_CHIPS) that are
+   *  *enabled* on boundary `b` — i.e., gradeToggles[g] !== false. New
+   *  boundaries default to all grades on. */
+  function sandboxEnabledFixedGradeSet(b) {
+    var set = Object.create(null);
+    if (!b) return set;
+    var t = b.gradeToggles || Object.create(null);
+    for (var i = 0; i < SANDBOX_FIXED_GRADE_CHIPS.length; i++) {
+      var g = SANDBOX_FIXED_GRADE_CHIPS[i];
+      if (t[g] !== false) set[g] = true;
+    }
+    return set;
+  }
+
+  /** True iff adding `hexKey` to `boundary` would conflict on enabled grades
+   *  with any *other* boundary that already owns the hex. */
+  function sandboxHexOverlapWouldConflict(hexKey, boundary) {
+    if (!boundary || !hexKey) return false;
+    var mine = sandboxEnabledFixedGradeSet(boundary);
+    for (var i = 0; i < BOUNDARY_SANDBOX.boundaries.length; i++) {
+      var other = BOUNDARY_SANDBOX.boundaries[i];
+      if (other.id === boundary.id) continue;
+      if (!other.selectedHexKeys[hexKey]) continue;
+      var theirs = sandboxEnabledFixedGradeSet(other);
+      for (var g in mine) {
+        if (theirs[g]) return true;
+      }
+    }
+    return false;
+  }
+
+  /* Per-hex cache: true iff hex centroid falls inside ANY school assignment
+     polygon (i.e., somewhere inside the district's serviced county area).
+     Used by the sandbox to reject clicks/lasso over the ocean or outside the
+     county. Populated lazily; cleared on boundary/data reloads. */
+  var SANDBOX_HEX_IN_COUNTY_CACHE = Object.create(null);
+
+  function resetSandboxHexInCountyCache() {
+    SANDBOX_HEX_IN_COUNTY_CACHE = Object.create(null);
+  }
+
+  /** Returns the cached list of all assignment-boundary features (ES + MS +
+   *  HS combined) as turf-compatible polygon features. Returns null if turf
+   *  is unavailable or no boundaries have loaded yet. */
+  function sandboxAllAssignmentBoundaryFeatures() {
+    if (
+      typeof turf === "undefined" ||
+      !turf ||
+      typeof turf.feature !== "function" ||
+      typeof turf.booleanPointInPolygon !== "function"
+    ) {
+      return null;
+    }
+    if (!GEO_CACHE) return null;
+    var sources = [GEO_CACHE.es, GEO_CACHE.ms, GEO_CACHE.hs];
+    var feats = [];
+    for (var s = 0; s < sources.length; s++) {
+      var fc = sources[s];
+      if (!fc || !fc.features) continue;
+      for (var f = 0; f < fc.features.length; f++) {
+        var ft = fc.features[f];
+        if (ft && ft.geometry) feats.push(ft);
+      }
+    }
+    return feats.length ? feats : null;
+  }
+
+  /** True iff the hex's centroid lies inside ANY school's assignment polygon
+   *  (ES, MS, or HS). Used to keep sandbox selection within the district's
+   *  serviced area — clicks/lassos over the ocean or out-of-county land are
+   *  silently ignored. When boundaries are not yet loaded, returns true so
+   *  the sandbox stays usable. */
+  function sandboxHexCentroidIsInsideAnyAssignmentBoundary(hexKey) {
+    if (!hexKey) return false;
+    var key = String(hexKey);
+    if (SANDBOX_HEX_IN_COUNTY_CACHE[key] !== undefined) {
+      return SANDBOX_HEX_IN_COUNTY_CACHE[key];
+    }
+    var feats = sandboxAllAssignmentBoundaryFeatures();
+    if (!feats) {
+      /* Boundaries not loaded — don't block selection. */
+      return true;
+    }
+    var geom = homeschoolHexGeometry(key);
+    if (!geom) return false;
+    var ctr = polygonCentroid(geom);
+    if (!ctr || ctr.length < 2) {
+      SANDBOX_HEX_IN_COUNTY_CACHE[key] = false;
+      return false;
+    }
+    var pt = turf.point(ctr);
+    for (var i = 0; i < feats.length; i++) {
+      try {
+        if (turf.booleanPointInPolygon(pt, feats[i])) {
+          SANDBOX_HEX_IN_COUNTY_CACHE[key] = true;
+          return true;
+        }
+      } catch (e) {
+        /* skip malformed polygon */
+      }
+    }
+    SANDBOX_HEX_IN_COUNTY_CACHE[key] = false;
+    return false;
+  }
+
+  /** True iff enabling `grade` on `boundary` would create a grade-overlap
+   *  conflict on at least one shared hex with another boundary that already
+   *  has `grade` enabled. Used to validate chip toggles. */
+  function sandboxEnablingGradeWouldConflict(boundary, grade) {
+    if (!boundary || !grade) return false;
+    for (var i = 0; i < BOUNDARY_SANDBOX.boundaries.length; i++) {
+      var other = BOUNDARY_SANDBOX.boundaries[i];
+      if (other.id === boundary.id) continue;
+      if (sandboxEnabledFixedGradeSet(other)[grade] !== true) continue;
+      for (var hk in boundary.selectedHexKeys) {
+        if (other.selectedHexKeys[hk]) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Build a new empty boundary record. */
+  function sandboxMakeBoundaryRecord(slotIndex, customName) {
+    var pal = SANDBOX_BOUNDARY_PALETTE[slotIndex % SANDBOX_BOUNDARY_PALETTE.length];
+    return {
+      id: pal.id,
+      name: (customName && String(customName).trim()) || ("Boundary " + (slotIndex + 1)),
+      color: pal.fill,
+      outline: pal.outline,
+      baseMsid: null,
+      selectedHexKeys: Object.create(null),
+      confirmedHexKeysSnapshot: Object.create(null),
+      gradeToggles: Object.create(null),
+      attendanceTypeToggles: Object.create(null),
+      schoolListExpanded: { attendance: false, zoned: false },
+      lassoRegionFootprintFeature: null,
+    };
+  }
+
+  /* Backward-compatible proxy properties: most existing sandbox code reads/writes
+     BOUNDARY_SANDBOX.selectedHexKeys, etc. These accessors route to the active boundary
+     so existing code keeps working without invasive rewrites. */
+  function defineActiveBoundaryProxy(prop, fallback) {
+    Object.defineProperty(BOUNDARY_SANDBOX, prop, {
+      configurable: true,
+      enumerable: true,
+      get: function () {
+        var b = sandboxActiveBoundary();
+        return b ? b[prop] : fallback();
+      },
+      set: function (v) {
+        var b = sandboxActiveBoundary();
+        if (b) b[prop] = v;
+      },
+    });
+  }
+  defineActiveBoundaryProxy("selectedHexKeys", function () { return Object.create(null); });
+  defineActiveBoundaryProxy("confirmedHexKeysSnapshot", function () { return Object.create(null); });
+  defineActiveBoundaryProxy("gradeToggles", function () { return Object.create(null); });
+  defineActiveBoundaryProxy("attendanceTypeToggles", function () { return Object.create(null); });
+  defineActiveBoundaryProxy("schoolListExpanded", function () { return { attendance: false, zoned: false }; });
+  defineActiveBoundaryProxy("lassoRegionFootprintFeature", function () { return null; });
+
+  /* `selectionConfirmed` is treated as always-true when there are selections in the active
+     boundary (the live selection drives the stats and outline). Setter is a no-op. */
+  Object.defineProperty(BOUNDARY_SANDBOX, "selectionConfirmed", {
+    configurable: true,
+    enumerable: true,
+    get: function () {
+      var b = sandboxActiveBoundary();
+      if (!b) return false;
+      for (var k in b.selectedHexKeys) {
+        if (b.selectedHexKeys[k]) return true;
+      }
+      return false;
+    },
+    set: function () { /* no-op */ },
+  });
 
   /**
    * Paint: drag uses Select (add) / Erase (remove); click-to-toggle when pointer did not drag.
@@ -927,6 +1206,10 @@
     center: [-80.7, 28.2],
     zoom: 8,
     maxZoom: 19,
+    /* Required so map.getCanvas().toDataURL() returns the rendered scene
+       (used by the Save & Share PDF export). Without this, WebGL clears the
+       drawing buffer after every frame and the exported image is blank. */
+    preserveDrawingBuffer: true,
   });
 
   function syncCharterPrivateVaryEnrollmentCirclePaint() {
@@ -1437,9 +1720,13 @@
     if (studentHexFc && studentHexFc.features && studentHexFc.features.length) {
       STUDENT_HEX_INDEX = buildStudentHexIndex(studentHexFc);
       TRAVEL_SHED_RESIDENCE_INDEX = buildTravelShedResidenceIndex(studentHexFc);
+      EMPTY_HEX_GEOMETRY = buildEmptyHexGeometryMesh(
+        STUDENT_HEX_INDEX ? STUDENT_HEX_INDEX.geometryByHexKey : null
+      );
     } else {
       STUDENT_HEX_INDEX = null;
       TRAVEL_SHED_RESIDENCE_INDEX = null;
+      EMPTY_HEX_GEOMETRY = null;
     }
     rebuildCharterAttendanceGradesLabelByMsid();
     HOMESCHOOL_HEX_COUNTS = buildHomeschoolHexCounts(
@@ -1459,6 +1746,7 @@
     GEO_CACHE.schools = schools;
     GEO_CACHE.charter = charterFc || null;
     GEO_CACHE.private = privateFc || null;
+    resetSandboxHexInCountyCache();
 
     var schoolParcelsFc = buildFilteredSchoolParcelsFc(schools, schoolParcelsRaw);
 
@@ -2327,12 +2615,20 @@
           type: "fill",
           source: "boundary-sandbox-hex",
           paint: {
-            "fill-color": "#84cc16",
+            "fill-color": [
+              "match",
+              ["coalesce", ["feature-state", "boundaryId"], ""],
+              SANDBOX_BOUNDARY_PALETTE[0].id, SANDBOX_BOUNDARY_PALETTE[0].fill,
+              SANDBOX_BOUNDARY_PALETTE[1].id, SANDBOX_BOUNDARY_PALETTE[1].fill,
+              SANDBOX_BOUNDARY_PALETTE[2].id, SANDBOX_BOUNDARY_PALETTE[2].fill,
+              SANDBOX_BOUNDARY_PALETTE[3].id, SANDBOX_BOUNDARY_PALETTE[3].fill,
+              SANDBOX_BOUNDARY_PALETTE[4].id, SANDBOX_BOUNDARY_PALETTE[4].fill,
+              "#84cc16",
+            ],
             "fill-opacity": [
               "case",
-              ["boolean", ["feature-state", "selected"], false],
-              0.4,
-              0,
+              ["==", ["coalesce", ["feature-state", "boundaryId"], ""], ""], 0,
+              0.45,
             ],
           },
           layout: { visibility: "none" },
@@ -2545,13 +2841,18 @@
         GEO_CACHE.schools = schools;
         GEO_CACHE.charter = charterFc || null;
         GEO_CACHE.private = privateFc || null;
+        resetSandboxHexInCountyCache();
 
         if (studentHexFc && studentHexFc.features && studentHexFc.features.length) {
           STUDENT_HEX_INDEX = buildStudentHexIndex(studentHexFc);
           TRAVEL_SHED_RESIDENCE_INDEX = buildTravelShedResidenceIndex(studentHexFc);
+          EMPTY_HEX_GEOMETRY = buildEmptyHexGeometryMesh(
+            STUDENT_HEX_INDEX ? STUDENT_HEX_INDEX.geometryByHexKey : null
+          );
         } else {
           STUDENT_HEX_INDEX = null;
           TRAVEL_SHED_RESIDENCE_INDEX = null;
+          EMPTY_HEX_GEOMETRY = null;
         }
         rebuildCharterAttendanceGradesLabelByMsid();
         HOMESCHOOL_HEX_COUNTS = buildHomeschoolHexCounts(
@@ -2600,6 +2901,10 @@
         syncTravelShedLayerFilter();
         rebuildBoundarySandboxHexSourceFromIndex();
         syncBoundarySandboxMapLayers();
+        /* Initialize multi-boundary sandbox: one starter boundary so users can draw immediately. */
+        ensureSandboxHasAtLeastOneBoundary();
+        renderSandboxBoundariesPanel();
+        renderSandboxSummaryTable();
   }
 
   map.on("style.load", function () {
@@ -2912,7 +3217,8 @@
   }
 
   /**
-   * Active middle or Jr/Sr in school_master (appears_in_dropdown=yes), excluding choice schools.
+   * Eligible base school for the new consolidated Scenario tab: any school where
+   * appears_in_dropdown=yes AND not flagged CHOICE AND has a defined ES/MS/HS boundary polygon.
    * @returns {boolean}
    */
   function isScenarioDestinationSchoolMsid(msid) {
@@ -2922,6 +3228,244 @@
     if (String(m.appears_in_dropdown || "").trim().toLowerCase() !== "yes") {
       return false;
     }
+    var lv = String(m.school_level || "").trim().toLowerCase();
+    if (lv !== "elementary" && lv !== "middle" && lv !== "high" && lv !== "jr_sr_high") {
+      return false;
+    }
+    /* Must have a boundary polygon in ES/MS/HS GeoJSON. */
+    return !!findBoundarySourceForMsid(Number(msid));
+  }
+
+  /**
+   * Adjacency rule for a base school's school_level. Returns the set of allowed
+   * non-base school_level values for consolidation.
+   *  - elementary → ES, MS, jr_sr_high
+   *  - middle     → any (ES, MS, HS, jr_sr_high)
+   *  - high       → MS, HS, jr_sr_high
+   *  - jr_sr_high → any
+   */
+  function allowedConsolidationLevelsFor(baseLevel) {
+    var lv = String(baseLevel || "").toLowerCase();
+    if (lv === "elementary") return { elementary: 1, middle: 1, jr_sr_high: 1 };
+    if (lv === "middle")     return { elementary: 1, middle: 1, high: 1, jr_sr_high: 1 };
+    if (lv === "high")       return { middle: 1, high: 1, jr_sr_high: 1 };
+    if (lv === "jr_sr_high") return { elementary: 1, middle: 1, high: 1, jr_sr_high: 1 };
+    return {};
+  }
+
+  /** Great-circle distance in miles between two lon/lat points. */
+  function haversineMilesLngLat(a, b) {
+    if (!a || !b) return NaN;
+    var R = 3958.7613;
+    var toRad = Math.PI / 180;
+    var dLat = (b[1] - a[1]) * toRad;
+    var dLon = (b[0] - a[0]) * toRad;
+    var lat1 = a[1] * toRad;
+    var lat2 = b[1] * toRad;
+    var s =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.sin(dLon / 2) * Math.sin(dLon / 2) * Math.cos(lat1) * Math.cos(lat2);
+    var c = 2 * Math.atan2(Math.sqrt(s), Math.sqrt(1 - s));
+    return R * c;
+  }
+
+  function schoolPointLngLat(p) {
+    if (!p) return null;
+    if (p.Longitude != null && p.Latitude != null) {
+      var lo = Number(p.Longitude);
+      var la = Number(p.Latitude);
+      if (!isNaN(lo) && !isNaN(la)) return [lo, la];
+    }
+    return null;
+  }
+
+  /** Closest N eligible schools whose level is adjacency-allowed for the base; excludes the base. */
+  function compute10ClosestEligibleSchools(baseMsid, schoolsFc, limit) {
+    var n = limit && !isNaN(limit) ? Number(limit) : 10;
+    if (baseMsid == null || isNaN(baseMsid) || !schoolsFc || !schoolsFc.features) return [];
+    var baseM = masterRow(baseMsid);
+    if (!baseM) return [];
+    var allowed = allowedConsolidationLevelsFor(baseM.school_level);
+    if (!Object.keys(allowed).length) return [];
+    /* Resolve base lng/lat from the GeoJSON. */
+    var baseLL = null;
+    for (var i = 0; i < schoolsFc.features.length; i++) {
+      var prB = schoolsFc.features[i].properties || {};
+      if (prB.SCHOOLS_ID != null && Number(prB.SCHOOLS_ID) === Number(baseMsid)) {
+        var g = schoolsFc.features[i].geometry;
+        if (g && g.type === "Point" && Array.isArray(g.coordinates)) baseLL = g.coordinates;
+        else baseLL = schoolPointLngLat(prB);
+        break;
+      }
+    }
+    if (!baseLL) return [];
+    var cands = [];
+    for (var j = 0; j < schoolsFc.features.length; j++) {
+      var pr = schoolsFc.features[j].properties || {};
+      var msidJ = pr.SCHOOLS_ID != null ? Number(pr.SCHOOLS_ID) : NaN;
+      if (isNaN(msidJ) || msidJ === Number(baseMsid)) continue;
+      if (!isScenarioDestinationSchoolMsid(msidJ)) continue;
+      var mJ = masterRow(msidJ);
+      if (!mJ) continue;
+      var lvJ = String(mJ.school_level || "").toLowerCase();
+      if (!allowed[lvJ]) continue;
+      var gJ = schoolsFc.features[j].geometry;
+      var llJ = (gJ && gJ.type === "Point" && Array.isArray(gJ.coordinates))
+        ? gJ.coordinates
+        : schoolPointLngLat(pr);
+      if (!llJ) continue;
+      var d = haversineMilesLngLat(baseLL, llJ);
+      if (isNaN(d)) continue;
+      cands.push({ msid: msidJ, props: pr, miles: d });
+    }
+    cands.sort(function (a, b) { return a.miles - b.miles; });
+    return cands.slice(0, n);
+  }
+
+  /** Existing feeder-chain consolidation candidates for `baseMsid` (uses Sankey + msHsFlows). */
+  function computeFeederChainConsolidationCandidates(baseMsid, schoolsFc) {
+    if (baseMsid == null || isNaN(baseMsid) || !schoolsFc || !schoolsFc.features) return [];
+    var bM = masterRow(baseMsid);
+    if (!bM) return [];
+    var lv = String(bM.school_level || "").toLowerCase();
+    var flows = (SANKEY_CACHE && SANKEY_CACHE.flows) ? SANKEY_CACHE.flows : [];
+    var msHs = (SANKEY_CACHE && SANKEY_CACHE.msHsFlows) ? SANKEY_CACHE.msHsFlows : [];
+    var matches = [];
+    function findProps(predicate) {
+      for (var i = 0; i < schoolsFc.features.length; i++) {
+        var pr = schoolsFc.features[i].properties || {};
+        if (predicate(pr)) return pr;
+      }
+      return null;
+    }
+    var basePropsP = findProps(function (pr) {
+      return pr.SCHOOLS_ID != null && Number(pr.SCHOOLS_ID) === Number(baseMsid);
+    });
+    /* Helper: derive proportion + msid + props for a given school by name match. */
+    function rowForElementary(label, valueOverTotal) {
+      var prE = findElementaryPropsBySankeyLabel(label, schoolsFc);
+      if (!prE) return null;
+      var mEM = prE.SCHOOLS_ID != null ? Number(prE.SCHOOLS_ID) : null;
+      return {
+        msid: mEM,
+        props: prE,
+        miles: NaN,
+        flowProportion: valueOverTotal,
+        sankeyLabel: label,
+      };
+    }
+    if (lv === "middle") {
+      /* ES feeders into this MS. */
+      var outByEl = elementaryOutgoingTotalsMap(flows);
+      var seen = {};
+      for (var i = 0; i < flows.length; i++) {
+        var f = flows[i];
+        if (f.value < 1) continue;
+        if (basePropsP && !sankeyMiddleLabelMatchesSchool(f.middle, basePropsP)) continue;
+        if (seen[f.elementary]) continue;
+        seen[f.elementary] = true;
+        var total = outByEl[f.elementary] || 0;
+        var row = rowForElementary(f.elementary, total > 0 ? f.value / total : 1);
+        if (row && row.msid != null && row.msid !== Number(baseMsid)) {
+          matches.push(row);
+        }
+      }
+      /* HS that this MS feeds. */
+      for (var k = 0; k < msHs.length; k++) {
+        var mh = msHs[k];
+        if (mh.value < 1) continue;
+        if (basePropsP && !sankeyMiddleLabelMatchesSchool(mh.middle, basePropsP)) continue;
+        var hsP = findProps(function (pr) {
+          return String(pr.NAME || "").toLowerCase() === String(mh.high || "").toLowerCase()
+            || String(pr.CommonName || "").toLowerCase() === String(mh.high || "").toLowerCase();
+        });
+        if (hsP && hsP.SCHOOLS_ID != null) {
+          var msidHs = Number(hsP.SCHOOLS_ID);
+          if (msidHs !== Number(baseMsid)) {
+            matches.push({
+              msid: msidHs, props: hsP, miles: NaN, flowProportion: 1, sankeyLabel: mh.high,
+            });
+          }
+        }
+      }
+    } else if (lv === "elementary") {
+      /* MS that this ES feeds. */
+      var elemTotal = 0;
+      for (var ai = 0; ai < flows.length; ai++) {
+        if (basePropsP && sankeyElementaryLabelMatchesSchool(flows[ai].elementary, basePropsP)) {
+          elemTotal += Number(flows[ai].value || 0);
+        }
+      }
+      var seenMs = {};
+      for (var bi = 0; bi < flows.length; bi++) {
+        var fE = flows[bi];
+        if (basePropsP && !sankeyElementaryLabelMatchesSchool(fE.elementary, basePropsP)) continue;
+        if (seenMs[fE.middle]) continue;
+        seenMs[fE.middle] = true;
+        var msP = findProps(function (pr) {
+          return String(pr.NAME || "").toLowerCase() === String(fE.middle || "").toLowerCase()
+            || String(pr.CommonName || "").toLowerCase() === String(fE.middle || "").toLowerCase();
+        });
+        if (msP && msP.SCHOOLS_ID != null) {
+          var prop = elemTotal > 0 ? fE.value / elemTotal : 1;
+          matches.push({
+            msid: Number(msP.SCHOOLS_ID), props: msP, miles: NaN,
+            flowProportion: prop, sankeyLabel: fE.middle,
+          });
+        }
+      }
+    } else if (lv === "high" || lv === "jr_sr_high") {
+      /* MS that feed this HS; ES that feed those MS. */
+      var feederMsLabels = {};
+      for (var ci = 0; ci < msHs.length; ci++) {
+        var fH = msHs[ci];
+        if (!basePropsP) continue;
+        if (String(fH.high || "").toLowerCase() === String(basePropsP.NAME || "").toLowerCase()
+          || sankeyHighLabelMatchesSchool(fH.high, basePropsP)) {
+          feederMsLabels[fH.middle] = true;
+        }
+      }
+      for (var lab in feederMsLabels) {
+        var msPL = findProps(function (pr) {
+          return String(pr.NAME || "").toLowerCase() === lab.toLowerCase()
+            || String(pr.CommonName || "").toLowerCase() === lab.toLowerCase();
+        });
+        if (msPL && msPL.SCHOOLS_ID != null && Number(msPL.SCHOOLS_ID) !== Number(baseMsid)) {
+          matches.push({
+            msid: Number(msPL.SCHOOLS_ID), props: msPL, miles: NaN, flowProportion: 1, sankeyLabel: lab,
+          });
+        }
+      }
+      /* ES → these MS. */
+      var seenEs = {};
+      for (var di = 0; di < flows.length; di++) {
+        var fEs = flows[di];
+        if (!feederMsLabels[fEs.middle]) continue;
+        if (seenEs[fEs.elementary]) continue;
+        seenEs[fEs.elementary] = true;
+        var esRow = rowForElementary(fEs.elementary, 1);
+        if (esRow) matches.push(esRow);
+      }
+    }
+    /* Filter out duplicates and rows whose msid is the base. */
+    var seenMsid = {};
+    var out = [];
+    for (var oi = 0; oi < matches.length; oi++) {
+      var r = matches[oi];
+      if (!r || r.msid == null || isNaN(r.msid)) continue;
+      if (r.msid === Number(baseMsid)) continue;
+      if (seenMsid[r.msid]) continue;
+      seenMsid[r.msid] = true;
+      out.push(r);
+    }
+    return out;
+  }
+
+  /** Active middle or Jr/Sr (legacy helper used by feeder discovery for jr/sr). */
+  function isScenarioDestinationLegacyMiddleOrJrSr(msid) {
+    if (msid == null || isNaN(msid) || schoolIsChoiceMsid(msid)) return false;
+    var m = masterRow(msid);
+    if (!m) return false;
     var lv = String(m.school_level || "").trim().toLowerCase();
     return lv === "middle" || lv === "jr_sr_high";
   }
@@ -2962,9 +3506,23 @@
     return !!(p && !p.hidden);
   }
 
+  /** Active sub-tab id ("scenario" | "sandbox") within the consolidated Scenario Planning page. */
+  function scenarioActiveSubtabId() {
+    var legacy = document.getElementById("page-sandbox");
+    if (legacy && !legacy.hidden) return "sandbox"; /* legacy fallback if old markup present */
+    var sb = document.getElementById("scenario-subpanel-sandbox");
+    if (sb && !sb.hidden) return "sandbox";
+    return "scenario";
+  }
+
+  /** True iff the consolidated Scenario Planning page is open AND the Boundary Sandbox sub-tab is active. */
   function isBoundarySandboxViewActive() {
-    var p = document.getElementById("page-sandbox");
-    return !!(p && !p.hidden);
+    var legacy = document.getElementById("page-sandbox");
+    if (legacy && !legacy.hidden) return true;
+    var pageScenario = document.getElementById("page-scenario");
+    if (!pageScenario || pageScenario.hidden) return false;
+    var sbPanel = document.getElementById("scenario-subpanel-sandbox");
+    return !!(sbPanel && !sbPanel.hidden);
   }
 
   function shallowCopyHexKeyBag(from) {
@@ -3156,26 +3714,118 @@
   }
 
   /**
-   * Shared boundary of confirmed hex polygons only (no convex hull — avoids enclosing unselected gaps).
-   * Tries the bulk turf.union(FeatureCollection) path first (O(n) instead of pairwise O(n²)) and
-   * only falls back to pairwise reduction if the bulk call fails. Critical for large selections
-   * (e.g. a whole zoned area pre-fill) where pairwise union previously hung the main thread.
-   * @param {GeoJSON.Feature[]} feats Each feature's geometry should be a Polygon or MultiPolygon.
-   * @returns {GeoJSON.FeatureCollection|null} Line features for stroke (may be multiple lines after union).
+   * Builds the perimeter outline of a hex selection using **centroid-based
+   * adjacency** rather than vertex matching. For each hex, every edge whose
+   * "mirror" position (reflected across the edge midpoint from the hex's own
+   * centroid) does NOT contain another selected hex is emitted as a perimeter
+   * segment. This is fully immune to floating-point drift between real and
+   * synthetic filler hex vertices — only centroid spatial lookup is required,
+   * with a generous tolerance (~10% of one hex diameter).
+   *
+   * Each perimeter edge is emitted as its own 2-vertex LineString. We
+   * intentionally do NOT chain edges into closed rings because chaining
+   * requires vertex quantization that re-introduces the drift problem.
+   * Mapbox renders many small LineStrings just as cheaply as one big one.
+   *
+   * @param {GeoJSON.Feature[]} feats Polygon features, one per selected hex.
+   * @returns {GeoJSON.FeatureCollection|null}
    */
   function sandboxConfirmedHexUnionToOutlineLineFeature(feats) {
-    if (!feats || !feats.length || typeof turf === "undefined") {
-      return null;
-    }
-    try {
-      var merged = mergePolygonFeatureArrayToOne(feats);
-      if (!merged || !merged.geometry) {
-        return null;
+    if (!feats || !feats.length) return null;
+    /* Pass 1: extract centroid + ring for each hex, learn approx hex size. */
+    var hexes = []; /* { centroid:[x,y], ring:[[x,y],...] } */
+    var sampleSize = null;
+    for (var fi = 0; fi < feats.length; fi++) {
+      var f = feats[fi];
+      if (!f || !f.geometry) continue;
+      var rings = null;
+      if (f.geometry.type === "Polygon") {
+        rings = [f.geometry.coordinates[0]];
+      } else if (f.geometry.type === "MultiPolygon") {
+        rings = [];
+        for (var mpi = 0; mpi < f.geometry.coordinates.length; mpi++) {
+          var r0 = f.geometry.coordinates[mpi] && f.geometry.coordinates[mpi][0];
+          if (r0) rings.push(r0);
+        }
+      } else continue;
+      for (var ri = 0; ri < rings.length; ri++) {
+        var ring = rings[ri];
+        if (!ring || ring.length < 4) continue;
+        /* Local centroid (average of vertices, closing duplicate excluded). */
+        var sx = 0, sy = 0, n = 0;
+        for (var vi = 0; vi < ring.length - 1; vi++) {
+          sx += ring[vi][0]; sy += ring[vi][1]; n++;
+        }
+        if (!n) continue;
+        var cx = sx / n, cy = sy / n;
+        hexes.push({ centroid: [cx, cy], ring: ring });
+        if (sampleSize == null) {
+          /* Approximate hex "diameter" = 2 × max(centroid→vertex). */
+          var maxR2 = 0;
+          for (var vj = 0; vj < ring.length - 1; vj++) {
+            var dxs = ring[vj][0] - cx;
+            var dys = ring[vj][1] - cy;
+            var r2v = dxs * dxs + dys * dys;
+            if (r2v > maxR2) maxR2 = r2v;
+          }
+          sampleSize = 2 * Math.sqrt(maxR2);
+        }
       }
-      return turfPolygonToLineAsFeatureCollection(merged);
-    } catch (err) {
-      return null;
     }
+    if (!hexes.length || !sampleSize) return null;
+    /* Pass 2: build a coarse centroid grid for O(1) neighbor lookup. */
+    var binSize = sampleSize * 0.6;
+    var tol = sampleSize * 0.18; /* ~18% of hex diameter ≈ ~70 m for 400 m hex */
+    var tolSq = tol * tol;
+    var binMap = Object.create(null);
+    for (var hi = 0; hi < hexes.length; hi++) {
+      var c = hexes[hi].centroid;
+      var bk = Math.floor(c[0] / binSize) + "," + Math.floor(c[1] / binSize);
+      if (!binMap[bk]) binMap[bk] = [];
+      binMap[bk].push(hi);
+    }
+    function hasSelectedHexAt(x, y) {
+      var bxh = Math.floor(x / binSize);
+      var byh = Math.floor(y / binSize);
+      for (var dxh = -1; dxh <= 1; dxh++) {
+        for (var dyh = -1; dyh <= 1; dyh++) {
+          var arr = binMap[(bxh + dxh) + "," + (byh + dyh)];
+          if (!arr) continue;
+          for (var ai = 0; ai < arr.length; ai++) {
+            var oc = hexes[arr[ai]].centroid;
+            var ex = oc[0] - x;
+            var ey = oc[1] - y;
+            if (ex * ex + ey * ey < tolSq) return true;
+          }
+        }
+      }
+      return false;
+    }
+    /* Pass 3: for each hex side, mirror the centroid across the midpoint
+       and check for another selected hex there. Sides without a selected
+       neighbor are perimeter. */
+    var lineFeatures = [];
+    for (var hk = 0; hk < hexes.length; hk++) {
+      var h = hexes[hk];
+      var hr = h.ring;
+      var hc = h.centroid;
+      for (var vi2 = 0; vi2 < hr.length - 1; vi2++) {
+        var va = hr[vi2];
+        var vb = hr[vi2 + 1];
+        var mx = (va[0] + vb[0]) / 2;
+        var my = (va[1] + vb[1]) / 2;
+        var nx = 2 * mx - hc[0];
+        var ny = 2 * my - hc[1];
+        if (hasSelectedHexAt(nx, ny)) continue; /* shared with another selected hex */
+        lineFeatures.push({
+          type: "Feature",
+          properties: {},
+          geometry: { type: "LineString", coordinates: [va, vb] },
+        });
+      }
+    }
+    if (!lineFeatures.length) return null;
+    return { type: "FeatureCollection", features: lineFeatures };
   }
 
   /** Defensive cap: skip outline polygon-union for very large selections.
@@ -3287,14 +3937,11 @@
     }
   }
 
-  /** @returns {number|null} MSID from #sandbox-base-school, or null. */
+  /** Legacy helper — now returns the active boundary's base school MSID, or null. */
   function getSandboxBaseSchoolMsid() {
-    var sel = document.getElementById("sandbox-base-school");
-    if (!sel || !sel.value) {
-      return null;
-    }
-    var v = Number(sel.value);
-    return isNaN(v) ? null : v;
+    var b = sandboxActiveBoundary();
+    if (!b || b.baseMsid == null || isNaN(b.baseMsid)) return null;
+    return Number(b.baseMsid);
   }
 
   function getBoundarySandboxSelectTool() {
@@ -3350,13 +3997,34 @@
     if (!key || !map) {
       return;
     }
+    var active = sandboxActiveBoundary();
+    if (!active) return;
     try {
       if (selected) {
-        BOUNDARY_SANDBOX.selectedHexKeys[key] = true;
-        map.setFeatureState({ source: "boundary-sandbox-hex", id: key }, { selected: true });
+        if (active.selectedHexKeys[key]) return; /* already in active */
+        /* Reject hexes outside the district's serviced area (ocean / out of
+           county). Callers gate explicitly too, so this is defense-in-depth. */
+        if (!sandboxHexCentroidIsInsideAnyAssignmentBoundary(key)) {
+          return;
+        }
+        /* Allow overlap unless enabled grades conflict with another owner. */
+        if (sandboxHexOverlapWouldConflict(key, active)) {
+          return; /* caller may track skipped count via the lasso/brush path */
+        }
+        active.selectedHexKeys[key] = true;
+        map.setFeatureState(
+          { source: "boundary-sandbox-hex", id: key },
+          { boundaryId: active.id }
+        );
       } else {
-        delete BOUNDARY_SANDBOX.selectedHexKeys[key];
-        map.setFeatureState({ source: "boundary-sandbox-hex", id: key }, { selected: false });
+        delete active.selectedHexKeys[key];
+        /* Hex may still belong to another boundary — repaint to that owner's
+           color rather than clearing the fill entirely. */
+        var remainingOwner = sandboxBoundaryOwningHexExcluding(key, active.id);
+        map.setFeatureState(
+          { source: "boundary-sandbox-hex", id: key },
+          { boundaryId: remainingOwner ? remainingOwner.id : "" }
+        );
       }
     } catch (e0) {
       /* ignore */
@@ -3378,40 +4046,55 @@
     } catch (eRemoveAll) {
       /* fall through to per-key fallback */
     }
-    for (var k in BOUNDARY_SANDBOX.selectedHexKeys) {
-      if (Object.prototype.hasOwnProperty.call(BOUNDARY_SANDBOX.selectedHexKeys, k)) {
+    /* Iterate all boundary's selectedHexKeys + snapshots. */
+    for (var bi = 0; bi < BOUNDARY_SANDBOX.boundaries.length; bi++) {
+      var b = BOUNDARY_SANDBOX.boundaries[bi];
+      for (var k in b.selectedHexKeys) {
         try {
           map.setFeatureState(
             { source: "boundary-sandbox-hex", id: k },
-            { selected: false }
+            { boundaryId: "" }
           );
-        } catch (ePer) {
-          /* ignore */
-        }
+        } catch (ePer) { /* ignore */ }
       }
-    }
-    var snap = BOUNDARY_SANDBOX.confirmedHexKeysSnapshot;
-    if (snap) {
-      for (var ks in snap) {
-        if (Object.prototype.hasOwnProperty.call(snap, ks)) {
-          try {
-            map.setFeatureState(
-              { source: "boundary-sandbox-hex", id: ks },
-              { selected: false }
-            );
-          } catch (eSnap) {
-            /* ignore */
-          }
-        }
+      for (var ks in b.confirmedHexKeysSnapshot) {
+        try {
+          map.setFeatureState(
+            { source: "boundary-sandbox-hex", id: ks },
+            { boundaryId: "" }
+          );
+        } catch (eSnap) { /* ignore */ }
       }
     }
   }
 
+  /** Clears the ACTIVE boundary's hex selection only (other boundaries are preserved). */
   function clearBoundarySandboxGeographicSelection() {
-    clearAllBoundarySandboxHexFeatureStates();
-    BOUNDARY_SANDBOX.selectedHexKeys = Object.create(null);
-    BOUNDARY_SANDBOX.selectionConfirmed = false;
-    BOUNDARY_SANDBOX.confirmedHexKeysSnapshot = Object.create(null);
+    var active = sandboxActiveBoundary();
+    if (!active) {
+      updateSandboxSelectedHexCountUi();
+      return;
+    }
+    /* Clear feature-state for hexes in the active boundary. When the hex is
+       also owned by another boundary, repaint to that owner's color rather
+       than blanking the cell. */
+    for (var k in active.selectedHexKeys) {
+      try {
+        if (map) {
+          var remainingClear = sandboxBoundaryOwningHexExcluding(k, active.id);
+          map.setFeatureState(
+            { source: "boundary-sandbox-hex", id: k },
+            { boundaryId: remainingClear ? remainingClear.id : "" }
+          );
+        }
+      } catch (eClr) { /* ignore */ }
+    }
+    active.selectedHexKeys = Object.create(null);
+    active.confirmedHexKeysSnapshot = Object.create(null);
+    active.gradeToggles = Object.create(null);
+    active.attendanceTypeToggles = Object.create(null);
+    active.schoolListExpanded = { attendance: false, zoned: false };
+    active.lassoRegionFootprintFeature = null;
     clearBoundarySandboxLassoLine();
     clearBoundarySandboxLassoRegionFill();
     BOUNDARY_SANDBOX_PAINT = {
@@ -3422,7 +4105,6 @@
       clickKey: null,
       isDrag: false,
     };
-    resetBoundarySandboxFilterState();
     updateSandboxSelectedHexCountUi();
   }
 
@@ -3577,13 +4259,23 @@
       return;
     }
     var fillFc = { type: "FeatureCollection", features: [footprint] };
-    var outlineFc = turfPolygonToLineAsFeatureCollection(footprint) || emptyFc;
-    if (!outlineFc.features || outlineFc.features.length === 0) {
-      outlineFc = {
-        type: "FeatureCollection",
-        features: sandboxPolygonFeaturesToOutlineLineFeatures([footprint]),
-      };
+    /* Compute the lighter footprint outline via edge counting over the
+       per-hex geometries (NOT via polygonToLine on the unioned footprint).
+       Polygon-union output is unreliable as a stroke source when adjacent
+       hex vertices differ by sub-meter float noise — it produces a
+       MultiPolygon and you end up drawing each hex's edges. Edge counting
+       always yields a clean perimeter. */
+    var perHexFeats = [];
+    var sb = sandboxActiveBoundary();
+    var bag = sb ? sb.selectedHexKeys : BOUNDARY_SANDBOX.selectedHexKeys;
+    for (var sk in bag) {
+      if (!Object.prototype.hasOwnProperty.call(bag, sk) || !bag[sk]) continue;
+      var gSk = homeschoolHexGeometry(sk);
+      if (!gSk) continue;
+      perHexFeats.push({ type: "Feature", properties: {}, geometry: gSk });
     }
+    var outlineFc =
+      sandboxConfirmedHexUnionToOutlineLineFeature(perHexFeats) || emptyFc;
     if (map.getSource("boundary-sandbox-lasso-region-fill")) {
       try {
         map.getSource("boundary-sandbox-lasso-region-fill").setData(fillFc);
@@ -3669,44 +4361,46 @@
   }
 
   function applyLassoToHexSelection(closedRing) {
-    if (!STUDENT_HEX_INDEX || !STUDENT_HEX_INDEX.geometryByHexKey) {
-      return 0;
-    }
-    if (!map) {
-      return 0;
-    }
-    if (!closedRing || closedRing.length < 4) {
-      return 0;
-    }
-    var gk = STUDENT_HEX_INDEX.geometryByHexKey;
+    if (!STUDENT_HEX_INDEX || !STUDENT_HEX_INDEX.geometryByHexKey) return 0;
+    if (!map) return 0;
+    if (!closedRing || closedRing.length < 4) return 0;
+    var active = sandboxActiveBoundary();
+    if (!active) return 0;
     var any = 0;
-    for (var hk in gk) {
-      if (!Object.prototype.hasOwnProperty.call(gk, hk)) {
-        continue;
-      }
-      var geom = gk[hk];
-      if (!geom) {
-        continue;
-      }
-      var c = polygonCentroid(geom);
-      if (!c) {
-        continue;
-      }
-      if (pointInRingLngLat(c[0], c[1], closedRing)) {
-        var inSel = !!BOUNDARY_SANDBOX.selectedHexKeys[hk];
-        var lMode = getBoundarySandboxHexMode();
-        if (lMode === "select" && !inSel) {
+    var blocked = 0;
+    var lMode = getBoundarySandboxHexMode();
+    /* Iterate both the real student-hex grid AND the synthetic filler grid.
+       Filler hexes contribute 0 students but are selectable, so the lasso
+       selection has no swiss-cheese holes where no students live. */
+    var hexGeomMaps = [STUDENT_HEX_INDEX.geometryByHexKey];
+    if (EMPTY_HEX_GEOMETRY) hexGeomMaps.push(EMPTY_HEX_GEOMETRY);
+    for (var gmi = 0; gmi < hexGeomMaps.length; gmi++) {
+      var gk = hexGeomMaps[gmi];
+      for (var hk in gk) {
+        if (!Object.prototype.hasOwnProperty.call(gk, hk)) continue;
+        var geom = gk[hk];
+        if (!geom) continue;
+        var c = polygonCentroid(geom);
+        if (!c) continue;
+        if (!pointInRingLngLat(c[0], c[1], closedRing)) continue;
+        var inActive = !!active.selectedHexKeys[hk];
+        if (lMode === "select" && !inActive) {
+          /* Silently skip hexes outside the district's serviced area (ocean
+             / out of county) — these are never selectable. */
+          if (!sandboxHexCentroidIsInsideAnyAssignmentBoundary(hk)) continue;
+          if (sandboxHexOverlapWouldConflict(hk, active)) {
+            blocked++;
+            continue;
+          }
           boundarySandboxSetHexSelected(hk, true);
           any++;
-        } else if (lMode === "erase" && inSel) {
+        } else if (lMode === "erase" && inActive) {
           boundarySandboxSetHexSelected(hk, false);
           any++;
         }
       }
     }
-    if (any > 0) {
-      BOUNDARY_SANDBOX.selectionConfirmed = false;
-    }
+    if (blocked > 0) showSandboxOverlapNotice(blocked);
     return any;
   }
 
@@ -3719,9 +4413,25 @@
       if (!BOUNDARY_SANDBOX_PAINT.isDrag && BOUNDARY_SANDBOX_PAINT.clickKey) {
         clearBoundarySandboxLassoRegionFill();
         var ck = BOUNDARY_SANDBOX_PAINT.clickKey;
-        var w = !!BOUNDARY_SANDBOX.selectedHexKeys[ck];
-        boundarySandboxSetHexSelected(ck, !w);
-        BOUNDARY_SANDBOX.selectionConfirmed = false;
+        var activeClick = sandboxActiveBoundary();
+        var w = !!(activeClick && activeClick.selectedHexKeys[ck]);
+        if (!w) {
+          /* Reject clicks outside the district's serviced area (ocean / out
+             of county) silently — no notice, just no-op. */
+          if (!sandboxHexCentroidIsInsideAnyAssignmentBoundary(ck)) {
+            /* no-op */
+          } else if (
+            /* Adding: allow overlap unless enabled grades conflict. */
+            activeClick &&
+            sandboxHexOverlapWouldConflict(ck, activeClick)
+          ) {
+            showSandboxOverlapNotice(1);
+          } else {
+            boundarySandboxSetHexSelected(ck, true);
+          }
+        } else {
+          boundarySandboxSetHexSelected(ck, false);
+        }
       }
       BOUNDARY_SANDBOX_PAINT.active = false;
       BOUNDARY_SANDBOX_PAINT.lastKey = null;
@@ -3763,45 +4473,47 @@
   }
 
   function tryBrushDragAtPoint(pixelPoint) {
-    if (!map) {
-      return;
-    }
+    if (!map) return;
+    var active = sandboxActiveBoundary();
+    if (!active) return;
     var key = querySandboxHexKeyAtPoint(pixelPoint);
     if (key == null) {
       BOUNDARY_SANDBOX_PAINT.lastKey = null;
       return;
     }
-    if (key === BOUNDARY_SANDBOX_PAINT.lastKey) {
-      return;
-    }
+    if (key === BOUNDARY_SANDBOX_PAINT.lastKey) return;
     BOUNDARY_SANDBOX_PAINT.lastKey = key;
     var bMode = getBoundarySandboxHexMode();
-    var inHex = !!BOUNDARY_SANDBOX.selectedHexKeys[key];
+    var inActive = !!active.selectedHexKeys[key];
     if (bMode === "select") {
-      if (!inHex) {
+      if (!inActive) {
+        /* Silently skip hexes outside the district's serviced area (ocean /
+           out of county); the user can keep dragging without interruption. */
+        if (!sandboxHexCentroidIsInsideAnyAssignmentBoundary(key)) return;
+        if (sandboxHexOverlapWouldConflict(key, active)) {
+          showSandboxOverlapNotice(1);
+          return;
+        }
         boundarySandboxSetHexSelected(key, true);
-        BOUNDARY_SANDBOX.selectionConfirmed = false;
       }
     } else {
-      if (inHex) {
-        boundarySandboxSetHexSelected(key, false);
-        BOUNDARY_SANDBOX.selectionConfirmed = false;
-      }
+      if (inActive) boundarySandboxSetHexSelected(key, false);
     }
   }
 
   function pruneBoundarySandboxSelectedKeysToGeometry() {
     if (!STUDENT_HEX_INDEX || !STUDENT_HEX_INDEX.geometryByHexKey) {
-      BOUNDARY_SANDBOX.selectedHexKeys = Object.create(null);
-      resetBoundarySandboxFilterState();
+      for (var bi = 0; bi < BOUNDARY_SANDBOX.boundaries.length; bi++) {
+        BOUNDARY_SANDBOX.boundaries[bi].selectedHexKeys = Object.create(null);
+      }
       return;
     }
-    for (var ks in BOUNDARY_SANDBOX.selectedHexKeys) {
-      if (!Object.prototype.hasOwnProperty.call(BOUNDARY_SANDBOX.selectedHexKeys, ks)) {
-        continue;
-      }
-      if (!homeschoolHexGeometry(ks)) {
-        delete BOUNDARY_SANDBOX.selectedHexKeys[ks];
+    for (var bi2 = 0; bi2 < BOUNDARY_SANDBOX.boundaries.length; bi2++) {
+      var b = BOUNDARY_SANDBOX.boundaries[bi2];
+      for (var ks in b.selectedHexKeys) {
+        if (!homeschoolHexGeometry(ks)) {
+          delete b.selectedHexKeys[ks];
+        }
       }
     }
   }
@@ -3810,17 +4522,34 @@
     if (!map || !map.getSource("boundary-sandbox-hex") || !map.getLayer("boundary-sandbox-hex-fill")) {
       return;
     }
-    for (var sk in BOUNDARY_SANDBOX.selectedHexKeys) {
-      if (!Object.prototype.hasOwnProperty.call(BOUNDARY_SANDBOX.selectedHexKeys, sk) || !BOUNDARY_SANDBOX.selectedHexKeys[sk]) {
-        continue;
+    /* Apply feature-state for every hex in every boundary, tagging with
+       boundaryId. The active boundary is written LAST so when multiple
+       boundaries share a hex its color wins on the map. */
+    var activeId = BOUNDARY_SANDBOX.activeBoundaryId;
+    var bList = BOUNDARY_SANDBOX.boundaries;
+    var deferActive = null;
+    for (var bi = 0; bi < bList.length; bi++) {
+      var b = bList[bi];
+      if (b.id === activeId) { deferActive = b; continue; }
+      for (var sk in b.selectedHexKeys) {
+        if (!b.selectedHexKeys[sk]) continue;
+        try {
+          map.setFeatureState(
+            { source: "boundary-sandbox-hex", id: sk },
+            { boundaryId: b.id }
+          );
+        } catch (eSet) { /* ignore */ }
       }
-      try {
-        map.setFeatureState(
-          { source: "boundary-sandbox-hex", id: sk },
-          { selected: true }
-        );
-      } catch (eSet) {
-        /* ignore */
+    }
+    if (deferActive) {
+      for (var sk2 in deferActive.selectedHexKeys) {
+        if (!deferActive.selectedHexKeys[sk2]) continue;
+        try {
+          map.setFeatureState(
+            { source: "boundary-sandbox-hex", id: sk2 },
+            { boundaryId: deferActive.id }
+          );
+        } catch (eSet2) { /* ignore */ }
       }
     }
   }
@@ -3876,15 +4605,19 @@
         BOUNDARY_SANDBOX.selectedHexKeys
       );
     }
+    var activeForCount = sandboxActiveBoundary();
+    var activeName = activeForCount ? activeForCount.name : "active boundary";
     el.textContent =
       n === 0
-        ? "No hexes selected — use a tool and the map"
+        ? "No hexes in " + activeName + " — use a tool and the map"
         : n === 1
-          ? "1 hex selected"
-          : n + " hexes selected";
+          ? "1 hex in " + activeName
+          : n + " hexes in " + activeName;
     syncSandboxConfirmEditButtonStates();
     updateSandboxStatsPanelSummary();
     updateBoundarySandboxSelectionOutline();
+    renderSandboxBoundariesPanel();
+    renderSandboxSummaryTable();
   }
 
   function resetBoundarySandboxFilterState() {
@@ -4727,43 +5460,110 @@
   }
 
   /**
-   * Replaces sandbox hex selection with all hexes that have at least one student
-   * zoned to the base school (same rules as the student-residence “zoned” view).
+   * Pre-fills the ACTIVE boundary with every hex whose centroid lies inside
+   * the base school's assignment polygon — including hexes where no
+   * grade-eligible students happen to live (swiss-cheese-hole infill). Hexes
+   * with at least one zoned student or a homeschool resident are also added
+   * (covers cells whose centroid is just outside the polygon but whose
+   * residents are zoned by source data).
+   *
+   * Also restricts the active boundary's enabled grade range to the base
+   * school's grades_served so a K-6 ES + 7-8 MS can coexist on shared hexes.
+   * Hexes that would create a grade-overlap conflict with another boundary
+   * are skipped. Returns { added, skipped }.
    */
   function prefillBoundarySandboxZonedHexesForBaseMsid(baseMsid) {
-    clearAllBoundarySandboxHexFeatureStates();
-    BOUNDARY_SANDBOX.selectedHexKeys = Object.create(null);
-    BOUNDARY_SANDBOX.selectionConfirmed = false;
-    BOUNDARY_SANDBOX.confirmedHexKeysSnapshot = Object.create(null);
-    resetBoundarySandboxFilterState();
+    var active = sandboxActiveBoundary();
+    if (!active) return { added: 0, skipped: 0 };
+    /* Clear only the ACTIVE boundary's hexes (preserve other boundaries). When
+       the hex was shared with another boundary, repaint to that owner's color
+       rather than blanking the cell. */
+    for (var prevK in active.selectedHexKeys) {
+      try {
+        if (map) {
+          var remainingPrev = sandboxBoundaryOwningHexExcluding(prevK, active.id);
+          map.setFeatureState(
+            { source: "boundary-sandbox-hex", id: prevK },
+            { boundaryId: remainingPrev ? remainingPrev.id : "" }
+          );
+        }
+      } catch (eClr) { /* ignore */ }
+    }
+    active.selectedHexKeys = Object.create(null);
+    active.confirmedHexKeysSnapshot = Object.create(null);
+    active.gradeToggles = Object.create(null);
+    active.attendanceTypeToggles = Object.create(null);
+    active.schoolListExpanded = { attendance: false, zoned: false };
+    active.lassoRegionFootprintFeature = null;
+    var counts = { added: 0, skipped: 0 };
     if (baseMsid == null || isNaN(baseMsid)) {
-      return;
+      syncSandboxLassoFootprintFromSelectedHexGeometries();
+      return counts;
     }
     if (selectedSchoolDisallowsZonedStudentHex(baseMsid)) {
-      return;
+      syncSandboxLassoFootprintFromSelectedHexGeometries();
+      return counts;
     }
     var m = masterRow(baseMsid);
     if (!m) {
-      return;
+      syncSandboxLassoFootprintFromSelectedHexGeometries();
+      return counts;
+    }
+    /* Restrict gradeToggles to the base school's grades_served (any K-12 grade
+       not in the served list is set to false). This enables non-overlapping
+       boundary coexistence (e.g., K-6 ES + 7-8 MS on the same hex). PK and NG
+       are not in the chip list so they remain at the default (on). */
+    var servedGrades = parseGradesServedToCanonList(m.grades_served);
+    if (servedGrades && servedGrades.length > 0) {
+      var servedSet = Object.create(null);
+      for (var sgi = 0; sgi < servedGrades.length; sgi++) {
+        servedSet[servedGrades[sgi]] = true;
+      }
+      for (var fgi = 0; fgi < SANDBOX_FIXED_GRADE_CHIPS.length; fgi++) {
+        var fg = SANDBOX_FIXED_GRADE_CHIPS[fgi];
+        if (!servedSet[fg]) active.gradeToggles[fg] = false;
+      }
     }
     var zMap = collectZonedDetailsByHex(baseMsid, m, false);
     for (var hk in zMap) {
-      if (!Object.prototype.hasOwnProperty.call(zMap, hk)) {
+      if (!Object.prototype.hasOwnProperty.call(zMap, hk)) continue;
+      var arr = zMap[hk];
+      if (!arr || !arr.length) continue;
+      if (sandboxHexOverlapWouldConflict(hk, active)) {
+        counts.skipped++;
         continue;
       }
-      var arr = zMap[hk];
-      if (arr && arr.length) {
-        BOUNDARY_SANDBOX.selectedHexKeys[hk] = true;
-      }
+      active.selectedHexKeys[hk] = true;
+      counts.added++;
     }
     var hmInPoly = homeschoolHexKeysWithCentroidInAssignmentBoundary(baseMsid);
     for (var hmk in hmInPoly) {
-      if (hmInPoly[hmk]) {
-        BOUNDARY_SANDBOX.selectedHexKeys[hmk] = true;
+      if (!hmInPoly[hmk]) continue;
+      if (active.selectedHexKeys[hmk]) continue;
+      if (sandboxHexOverlapWouldConflict(hmk, active)) {
+        counts.skipped++;
+        continue;
       }
+      active.selectedHexKeys[hmk] = true;
+      counts.added++;
+    }
+    /* Geographic superset: every hex (real or filler) whose centroid lies
+       inside the assignment polygon. This pulls in empty cells the student
+       index doesn't know about and naturally infills swiss-cheese holes. */
+    var inPoly = allHexKeysWithCentroidInAssignmentBoundary(baseMsid);
+    for (var ipk in inPoly) {
+      if (!inPoly[ipk]) continue;
+      if (active.selectedHexKeys[ipk]) continue;
+      if (sandboxHexOverlapWouldConflict(ipk, active)) {
+        counts.skipped++;
+        continue;
+      }
+      active.selectedHexKeys[ipk] = true;
+      counts.added++;
     }
     syncSandboxLassoFootprintFromSelectedHexGeometries();
     applyBoundarySandboxSelectionFeatureStates();
+    return counts;
   }
 
   /** Invisible one-hex-per-feature layer; selection shown via feature-state. */
@@ -4814,6 +5614,20 @@
           type: "Feature",
           properties: { _hexKey: fk },
           geometry: gHm,
+        });
+      }
+    }
+    /* Synthetic filler hexes (zero students) so the sandbox map looks like
+       a contiguous mesh instead of swiss-cheese-with-holes. */
+    if (EMPTY_HEX_GEOMETRY) {
+      for (var efk in EMPTY_HEX_GEOMETRY) {
+        if (!Object.prototype.hasOwnProperty.call(EMPTY_HEX_GEOMETRY, efk)) continue;
+        var gEm = EMPTY_HEX_GEOMETRY[efk];
+        if (!gEm) continue;
+        feats.push({
+          type: "Feature",
+          properties: { _hexKey: efk },
+          geometry: gEm,
         });
       }
     }
@@ -4869,6 +5683,530 @@
       requestApplyBoundarySandboxSelectionOnIdle();
       updateBoundarySandboxSelectionOutline();
     }
+  }
+
+  /* ===== Multi-boundary sandbox CRUD, rendering, summary table ===== */
+
+  /** Update the lasso trace / region tint / selection outline colors to match the active boundary. */
+  function syncSandboxActiveBoundaryPaints() {
+    var active = sandboxActiveBoundary();
+    var fill = active ? active.color : "#84cc16";
+    var outline = active ? active.outline : "#65a30d";
+    if (!map) return;
+    try {
+      if (map.getLayer("boundary-sandbox-lasso-region-fill")) {
+        map.setPaintProperty("boundary-sandbox-lasso-region-fill", "fill-color", fill);
+      }
+      if (map.getLayer("boundary-sandbox-lasso-region-outline")) {
+        map.setPaintProperty("boundary-sandbox-lasso-region-outline", "line-color", outline);
+      }
+      if (map.getLayer("boundary-sandbox-lasso-line")) {
+        map.setPaintProperty("boundary-sandbox-lasso-line", "line-color", outline);
+      }
+      if (map.getLayer("boundary-sandbox-selection-outline-line")) {
+        map.setPaintProperty("boundary-sandbox-selection-outline-line", "line-color", outline);
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  /** Brief inline notice for sandbox overlap blocks. With an explicit `msg`
+   *  the notice shows that exact string; otherwise the legacy "N hexes were
+   *  blocked because their grade range overlaps another boundary" message
+   *  is used (n is the count of blocked hexes). */
+  var sandboxOverlapNoticeTimer = null;
+  function showSandboxOverlapNotice(n, msg) {
+    var el = document.getElementById("sandbox-overlap-notice");
+    if (!el) return;
+    if (msg) {
+      el.textContent = String(msg);
+    } else {
+      var noun = n === 1 ? "hex" : "hexes";
+      el.textContent =
+        n + " " + noun + " were not added — their grade range overlaps another boundary that already owns the hex. Untoggle the conflicting grades in one of the boundaries first.";
+    }
+    el.hidden = false;
+    if (sandboxOverlapNoticeTimer) {
+      clearTimeout(sandboxOverlapNoticeTimer);
+    }
+    sandboxOverlapNoticeTimer = setTimeout(function () {
+      if (el) el.hidden = true;
+    }, 5500);
+  }
+
+  /** Ensure there's at least one boundary so the user can immediately start drawing. */
+  function ensureSandboxHasAtLeastOneBoundary() {
+    if (BOUNDARY_SANDBOX.boundaries.length === 0) {
+      sandboxAddBoundary();
+    }
+    if (!BOUNDARY_SANDBOX.activeBoundaryId && BOUNDARY_SANDBOX.boundaries.length) {
+      BOUNDARY_SANDBOX.activeBoundaryId = BOUNDARY_SANDBOX.boundaries[0].id;
+    }
+    syncSandboxActiveBoundaryPaints();
+  }
+
+  function sandboxAddBoundary() {
+    if (BOUNDARY_SANDBOX.boundaries.length >= SANDBOX_MAX_BOUNDARIES) return null;
+    /* Find the lowest unused palette slot. */
+    var used = {};
+    for (var i = 0; i < BOUNDARY_SANDBOX.boundaries.length; i++) {
+      used[BOUNDARY_SANDBOX.boundaries[i].id] = true;
+    }
+    var slot = 0;
+    for (slot = 0; slot < SANDBOX_BOUNDARY_PALETTE.length; slot++) {
+      if (!used[SANDBOX_BOUNDARY_PALETTE[slot].id]) break;
+    }
+    if (slot >= SANDBOX_BOUNDARY_PALETTE.length) return null;
+    var b = sandboxMakeBoundaryRecord(slot);
+    BOUNDARY_SANDBOX.boundaries.push(b);
+    /* Newly added boundary becomes active. Route through sandboxSetActiveBoundary
+       so the lasso-region and selection-outline sources get reset to the new
+       (empty) boundary's geometry — otherwise the previous boundary's halo
+       would linger on the map but repainted in the new boundary's color
+       (visible as the previously selected area suddenly turning the new
+       boundary's color before the user has even drawn anything). */
+    sandboxSetActiveBoundary(b.id);
+    return b;
+  }
+
+  function sandboxRemoveBoundary(boundaryId) {
+    var idx = -1;
+    for (var i = 0; i < BOUNDARY_SANDBOX.boundaries.length; i++) {
+      if (BOUNDARY_SANDBOX.boundaries[i].id === boundaryId) { idx = i; break; }
+    }
+    if (idx < 0) return;
+    var b = BOUNDARY_SANDBOX.boundaries[idx];
+    /* Clear feature-state for its hexes — but if any hex is also owned by
+       another boundary, repaint to that owner's color instead of blanking it. */
+    for (var k in b.selectedHexKeys) {
+      try {
+        if (map) {
+          var remainingRem = sandboxBoundaryOwningHexExcluding(k, boundaryId);
+          map.setFeatureState(
+            { source: "boundary-sandbox-hex", id: k },
+            { boundaryId: remainingRem ? remainingRem.id : "" }
+          );
+        }
+      } catch (eC) { /* ignore */ }
+    }
+    BOUNDARY_SANDBOX.boundaries.splice(idx, 1);
+    if (BOUNDARY_SANDBOX.activeBoundaryId === boundaryId) {
+      BOUNDARY_SANDBOX.activeBoundaryId =
+        BOUNDARY_SANDBOX.boundaries.length ? BOUNDARY_SANDBOX.boundaries[0].id : null;
+    }
+    syncSandboxActiveBoundaryPaints();
+  }
+
+  function sandboxSetActiveBoundary(boundaryId) {
+    var found = false;
+    for (var i = 0; i < BOUNDARY_SANDBOX.boundaries.length; i++) {
+      if (BOUNDARY_SANDBOX.boundaries[i].id === boundaryId) { found = true; break; }
+    }
+    if (!found) return;
+    BOUNDARY_SANDBOX.activeBoundaryId = boundaryId;
+    syncSandboxActiveBoundaryPaints();
+    /* Refresh hex feature-states so the new active boundary's color paints
+       on top of shared (overlapping) hexes. */
+    applyBoundarySandboxSelectionFeatureStates();
+    /* Refresh the lasso/outline footprints to track the active boundary. */
+    syncSandboxLassoFootprintFromSelectedHexGeometries();
+    updateBoundarySandboxSelectionOutline();
+  }
+
+  function sandboxResetAll() {
+    /* Clear feature-state for every hex in every boundary, then drop boundaries. */
+    clearAllBoundarySandboxHexFeatureStates();
+    BOUNDARY_SANDBOX.boundaries = [];
+    BOUNDARY_SANDBOX.activeBoundaryId = null;
+    clearBoundarySandboxLassoLine();
+    clearBoundarySandboxLassoRegionFill();
+    BOUNDARY_SANDBOX_PAINT = {
+      active: false,
+      lastKey: null,
+      startX: 0,
+      startY: 0,
+      clickKey: null,
+      isDrag: false,
+    };
+    ensureSandboxHasAtLeastOneBoundary();
+    renderSandboxBoundariesPanel();
+    updateSandboxSelectedHexCountUi();
+    renderSandboxSummaryTable();
+  }
+
+  /** Render the per-boundary control rows inside `#sandbox-boundaries-list`. */
+  function renderSandboxBoundariesPanel() {
+    var ul = document.getElementById("sandbox-boundaries-list");
+    var addBtn = document.getElementById("sandbox-add-boundary-btn");
+    var count = document.getElementById("sandbox-boundaries-count");
+    if (!ul) return;
+    ul.innerHTML = "";
+    if (addBtn) {
+      addBtn.disabled = BOUNDARY_SANDBOX.boundaries.length >= SANDBOX_MAX_BOUNDARIES;
+    }
+    if (count) {
+      count.textContent =
+        BOUNDARY_SANDBOX.boundaries.length + " / " + SANDBOX_MAX_BOUNDARIES;
+    }
+    var activeId = BOUNDARY_SANDBOX.activeBoundaryId;
+    /* Build a base-school dropdown reusing options from #school-select for parity with Existing Conditions. */
+    var existingSel = document.getElementById("school-select");
+    var existingOpts = existingSel ? existingSel.querySelectorAll("option") : [];
+    for (var i = 0; i < BOUNDARY_SANDBOX.boundaries.length; i++) {
+      var b = BOUNDARY_SANDBOX.boundaries[i];
+      var li = document.createElement("li");
+      li.className = "sandbox-boundary-row" + (b.id === activeId ? " is-active" : "");
+      li.setAttribute("data-boundary-id", b.id);
+      /* Radio. */
+      var rad = document.createElement("input");
+      rad.type = "radio";
+      rad.name = "sandbox-active-boundary-radio";
+      rad.className = "sandbox-boundary-row__radio";
+      rad.checked = b.id === activeId;
+      rad.setAttribute("aria-label", "Make " + b.name + " the active drawing boundary");
+      rad.addEventListener("change", function (ev) {
+        var row = ev.target.closest(".sandbox-boundary-row");
+        if (!row) return;
+        sandboxSetActiveBoundary(row.getAttribute("data-boundary-id"));
+        renderSandboxBoundariesPanel();
+        updateSandboxSelectedHexCountUi();
+      });
+      li.appendChild(rad);
+      /* Color swatch. */
+      var sw = document.createElement("span");
+      sw.className = "sandbox-boundary-row__swatch";
+      sw.style.background = b.color;
+      sw.style.borderColor = b.outline;
+      sw.setAttribute("aria-hidden", "true");
+      li.appendChild(sw);
+      /* Body: name input + base-school select + hex count. */
+      var body = document.createElement("div");
+      body.className = "sandbox-boundary-row__body";
+      var nameInp = document.createElement("input");
+      nameInp.type = "text";
+      nameInp.className = "sandbox-boundary-row__name";
+      nameInp.value = b.name;
+      nameInp.setAttribute("aria-label", "Rename boundary");
+      nameInp.addEventListener("input", function (ev) {
+        var row = ev.target.closest(".sandbox-boundary-row");
+        if (!row) return;
+        var bid = row.getAttribute("data-boundary-id");
+        for (var k = 0; k < BOUNDARY_SANDBOX.boundaries.length; k++) {
+          if (BOUNDARY_SANDBOX.boundaries[k].id === bid) {
+            BOUNDARY_SANDBOX.boundaries[k].name = ev.target.value || ("Boundary " + (k + 1));
+            renderSandboxSummaryTable();
+            break;
+          }
+        }
+      });
+      body.appendChild(nameInp);
+      var meta = document.createElement("div");
+      meta.className = "sandbox-boundary-row__meta";
+      /* Base school select (only build once we know the existing options). */
+      var baseSel = document.createElement("select");
+      baseSel.className = "sandbox-boundary-row__base-select";
+      baseSel.setAttribute("aria-label", "Base school for " + b.name + " (optional)");
+      var noneOpt = document.createElement("option");
+      noneOpt.value = "";
+      noneOpt.textContent = "Base school (optional)";
+      baseSel.appendChild(noneOpt);
+      for (var oi = 0; oi < existingOpts.length; oi++) {
+        var o = existingOpts[oi];
+        if (!o.value) continue;
+        var nopt = document.createElement("option");
+        nopt.value = o.value;
+        nopt.textContent = o.textContent;
+        baseSel.appendChild(nopt);
+      }
+      baseSel.value = b.baseMsid != null ? String(b.baseMsid) : "";
+      baseSel.addEventListener("change", function (ev) {
+        var row = ev.target.closest(".sandbox-boundary-row");
+        if (!row) return;
+        var bid = row.getAttribute("data-boundary-id");
+        sandboxSetActiveBoundary(bid);
+        renderSandboxBoundariesPanel(); /* reflect new active */
+        var v = ev.target.value;
+        var ms = v ? Number(v) : null;
+        var bRec = sandboxActiveBoundary();
+        if (bRec) bRec.baseMsid = (ms != null && !isNaN(ms)) ? ms : null;
+        var counts = prefillBoundarySandboxZonedHexesForBaseMsid(bRec ? bRec.baseMsid : null);
+        if (counts && counts.skipped > 0) showSandboxOverlapNotice(counts.skipped);
+        syncStudentHexLayer();
+        updateSandboxSelectedHexCountUi();
+        renderSandboxSummaryTable();
+      });
+      meta.appendChild(baseSel);
+      /* Hex count badge. */
+      var nHex = 0;
+      for (var hk in b.selectedHexKeys) {
+        if (b.selectedHexKeys[hk]) nHex++;
+      }
+      var hexCt = document.createElement("span");
+      hexCt.className = "sandbox-boundary-row__hex-count";
+      hexCt.textContent = nHex + " hex" + (nHex === 1 ? "" : "es");
+      meta.appendChild(hexCt);
+      body.appendChild(meta);
+      li.appendChild(body);
+      /* Delete button. */
+      var del = document.createElement("button");
+      del.type = "button";
+      del.className = "sandbox-boundary-row__delete";
+      del.title = "Remove boundary";
+      del.setAttribute("aria-label", "Remove " + b.name);
+      del.innerHTML = "&times;";
+      del.addEventListener("click", function (ev) {
+        var row = ev.target.closest(".sandbox-boundary-row");
+        if (!row) return;
+        var bid = row.getAttribute("data-boundary-id");
+        sandboxRemoveBoundary(bid);
+        ensureSandboxHasAtLeastOneBoundary();
+        renderSandboxBoundariesPanel();
+        updateSandboxSelectedHexCountUi();
+        renderSandboxSummaryTable();
+      });
+      li.appendChild(del);
+      /* Per-boundary grade chips. Always show the fixed K-12 chip strip so
+         the user can pre-configure grade ranges before drawing — this lets
+         non-overlapping boundaries (K-6 ES + 7-8 MS) share hexes without
+         tripping the grade-conflict rule. PK and NG are excluded from the
+         chip UI per design. */
+      var gradesWrap = document.createElement("div");
+      gradesWrap.className = "sandbox-boundary-row__grades-wrap";
+      var chipsRow = document.createElement("div");
+      chipsRow.className = "sandbox-boundary-row__grade-chips";
+      for (var pgi = 0; pgi < SANDBOX_FIXED_GRADE_CHIPS.length; pgi++) {
+        (function (gradeCanon, boundaryIdArg) {
+          var on = b.gradeToggles[gradeCanon] !== false; /* default-on */
+          var chip = document.createElement("label");
+          chip.className = "sandbox-boundary-row__grade-chip" + (on ? "" : " is-off");
+          var cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.checked = on;
+          cb.addEventListener("change", function (ev2) {
+            ev2.stopPropagation();
+            sandboxSetActiveBoundary(boundaryIdArg);
+            var bRec = sandboxActiveBoundary();
+            if (!bRec) return;
+            var wantOn = !!cb.checked;
+            /* Turning a grade ON may collide with another boundary that
+               already has the grade enabled on a shared hex. Block + revert. */
+            if (wantOn && sandboxEnablingGradeWouldConflict(bRec, gradeCanon)) {
+              cb.checked = false;
+              showSandboxOverlapNotice(1, "Grade " + travelShedGradeDisplayLabel(gradeCanon) +
+                " is already used by another boundary on a shared hex. Untoggle it there first.");
+              return;
+            }
+            bRec.gradeToggles[gradeCanon] = wantOn;
+            renderSandboxBoundariesPanel();
+            updateSandboxSelectedHexCountUi();
+            renderSandboxSummaryTable();
+          });
+          chip.appendChild(cb);
+          chip.appendChild(
+            document.createTextNode(travelShedGradeDisplayLabel(gradeCanon))
+          );
+          chipsRow.appendChild(chip);
+        })(SANDBOX_FIXED_GRADE_CHIPS[pgi], b.id);
+      }
+      gradesWrap.appendChild(chipsRow);
+      var copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "sandbox-boundary-row__copy-grades";
+      copyBtn.textContent = "Copy grade toggles to all boundaries";
+      copyBtn.title = "Copy this boundary's grade toggles to every other boundary";
+      (function (sourceB) {
+        copyBtn.addEventListener("click", function (ev3) {
+          ev3.stopPropagation();
+          for (var ck = 0; ck < BOUNDARY_SANDBOX.boundaries.length; ck++) {
+            var other = BOUNDARY_SANDBOX.boundaries[ck];
+            if (other.id === sourceB.id) continue;
+            other.gradeToggles = Object.create(null);
+            for (var gk in sourceB.gradeToggles) {
+              other.gradeToggles[gk] = sourceB.gradeToggles[gk];
+            }
+          }
+          renderSandboxBoundariesPanel();
+          renderSandboxSummaryTable();
+        });
+      })(b);
+      gradesWrap.appendChild(copyBtn);
+      li.appendChild(gradesWrap);
+      ul.appendChild(li);
+    }
+  }
+
+  /** Returns the sorted list of canonical grade codes present in `b`'s selected hexes. */
+  function collectSandboxBoundaryGradeCodes(b) {
+    var set = Object.create(null);
+    if (!b) return [];
+    var hasTrad = STUDENT_HEX_INDEX && STUDENT_HEX_INDEX.detailsByMsid;
+    var hmByHex = HOMESCHOOL_DETAILS_BY_HEX_KEY;
+    if (hasTrad) {
+      var byDet = STUDENT_HEX_INDEX.detailsByMsid;
+      for (var att in byDet) {
+        var hexMap = byDet[att];
+        for (var hk in b.selectedHexKeys) {
+          if (!b.selectedHexKeys[hk]) continue;
+          var arr = hexMap[hk];
+          if (!arr) continue;
+          for (var di = 0; di < arr.length; di++) {
+            set[sandboxGradeCanonicalForDetail(arr[di])] = true;
+          }
+        }
+      }
+    }
+    if (hmByHex) {
+      for (var hk2 in b.selectedHexKeys) {
+        if (!b.selectedHexKeys[hk2]) continue;
+        var hmArr = hmByHex[hk2];
+        if (!hmArr) continue;
+        for (var hi = 0; hi < hmArr.length; hi++) {
+          set[sandboxGradeCanonicalForDetail(hmArr[hi])] = true;
+        }
+      }
+    }
+    var keys = Object.keys(set);
+    keys.sort(function (a, c) {
+      return travelShedGradeSortKey(a) - travelShedGradeSortKey(c);
+    });
+    return keys;
+  }
+
+  /** Aggregate stats for one boundary, honoring its grade toggles (no attendance-type filter). */
+  function aggregateSandboxBoundaryByGrade(b) {
+    var byGrade = Object.create(null);
+    if (!b) return byGrade;
+    var hasTrad = STUDENT_HEX_INDEX && STUDENT_HEX_INDEX.detailsByMsid;
+    var hmByHex = HOMESCHOOL_DETAILS_BY_HEX_KEY;
+    if (hasTrad) {
+      var byDet = STUDENT_HEX_INDEX.detailsByMsid;
+      for (var att in byDet) {
+        var hexMap = byDet[att];
+        for (var hk in b.selectedHexKeys) {
+          if (!b.selectedHexKeys[hk]) continue;
+          var arr = hexMap[hk];
+          if (!arr) continue;
+          for (var di = 0; di < arr.length; di++) {
+            var d = arr[di];
+            var gc = sandboxGradeCanonicalForDetail(d);
+            if (b.gradeToggles[gc] === false) continue;
+            byGrade[gc] = (byGrade[gc] || 0) + 1;
+          }
+        }
+      }
+    }
+    if (hmByHex) {
+      for (var hk2 in b.selectedHexKeys) {
+        if (!b.selectedHexKeys[hk2]) continue;
+        var hmArr = hmByHex[hk2];
+        if (!hmArr) continue;
+        for (var hi = 0; hi < hmArr.length; hi++) {
+          var dh = hmArr[hi];
+          var gc2 = sandboxGradeCanonicalForDetail(dh);
+          if (b.gradeToggles[gc2] === false) continue;
+          byGrade[gc2] = (byGrade[gc2] || 0) + 1;
+        }
+      }
+    }
+    return byGrade;
+  }
+
+  /** Render the summary table comparing grade-level enrollment across boundaries. */
+  function renderSandboxSummaryTable() {
+    var wrap = document.getElementById("sandbox-summary-table-wrap");
+    if (!wrap) return;
+    if (!BOUNDARY_SANDBOX.boundaries.length) {
+      wrap.innerHTML =
+        '<p class="sandbox-placeholder">No boundaries yet. Add a boundary above and start drawing on the map.</p>';
+      return;
+    }
+    /* aggregateSandboxBoundaryByGrade already filters by per-boundary grade
+       toggles, so cells naturally read 0 when the boundary excludes that
+       grade. To make the comparison clear, always include the fixed K-12
+       grade rows. PK / NG / unknown rows are appended only if some boundary
+       has students in those buckets. */
+    var bs = BOUNDARY_SANDBOX.boundaries;
+    var perBoundaryByGrade = [];
+    var extraGradeSet = Object.create(null);
+    for (var i = 0; i < bs.length; i++) {
+      var bg = aggregateSandboxBoundaryByGrade(bs[i]);
+      perBoundaryByGrade.push(bg);
+      for (var k in bg) {
+        if (SANDBOX_FIXED_GRADE_CHIPS.indexOf(k) === -1) extraGradeSet[k] = true;
+      }
+    }
+    var gradeKeys = SANDBOX_FIXED_GRADE_CHIPS.slice();
+    var extras = Object.keys(extraGradeSet);
+    extras.sort(function (a, c) {
+      return travelShedGradeSortKey(a) - travelShedGradeSortKey(c);
+    });
+    gradeKeys = gradeKeys.concat(extras);
+    /* Build table HTML. */
+    var html = ['<table class="sandbox-summary-table" aria-label="Summary table across boundaries">'];
+    html.push("<thead><tr><th scope=\"col\">Metric</th>");
+    for (var c0 = 0; c0 < bs.length; c0++) {
+      var b0 = bs[c0];
+      html.push(
+        "<th scope=\"col\"><span class=\"sandbox-summary-swatch\" style=\"background:" +
+          b0.color +
+          ";border-color:" +
+          b0.outline +
+          "\"></span>" +
+          escapeHtml(b0.name) +
+          "</th>"
+      );
+    }
+    html.push("</tr></thead><tbody>");
+    /* One row per grade. Always print the numeric value (0 included) so the
+       user can see when a grade was toggled off in a boundary. */
+    var totals = new Array(bs.length).fill(0);
+    for (var gi = 0; gi < gradeKeys.length; gi++) {
+      var gk = gradeKeys[gi];
+      var labFull = gk === "__NOGRADE__" ? "No grade" : ("Grade " + travelShedGradeDisplayLabel(gk));
+      html.push("<tr><th scope=\"row\">" + escapeHtml(labFull) + "</th>");
+      for (var ci = 0; ci < bs.length; ci++) {
+        var cnt = (perBoundaryByGrade[ci][gk] || 0);
+        totals[ci] += cnt;
+        html.push("<td>" + cnt.toLocaleString() + "</td>");
+      }
+      html.push("</tr>");
+    }
+    /* Totals row. */
+    html.push('<tr class="sandbox-summary-row--totals"><th scope="row">Total enrollment</th>');
+    for (var ti2 = 0; ti2 < bs.length; ti2++) {
+      html.push("<td>" + (totals[ti2] > 0 ? totals[ti2].toLocaleString() : "—") + "</td>");
+    }
+    html.push("</tr>");
+    /* Capacity row. */
+    html.push('<tr class="sandbox-summary-row--capacity"><th scope="row">Factored capacity (base school)</th>');
+    var capacities = [];
+    for (var pi3 = 0; pi3 < bs.length; pi3++) {
+      var capN = NaN;
+      if (bs[pi3].baseMsid != null && !isNaN(bs[pi3].baseMsid)) {
+        var mB = masterRow(bs[pi3].baseMsid);
+        if (mB && mB.factored_capacity_2025_26 !== "" && mB.factored_capacity_2025_26 != null) {
+          var capV = Number(mB.factored_capacity_2025_26);
+          if (!isNaN(capV)) capN = capV;
+        }
+      }
+      capacities.push(capN);
+      html.push("<td>" + (isNaN(capN) ? "—" : capN.toLocaleString()) + "</td>");
+    }
+    html.push("</tr>");
+    /* Utilization row. */
+    html.push('<tr class="sandbox-summary-row--utilization"><th scope="row">Utilization</th>');
+    for (var ui = 0; ui < bs.length; ui++) {
+      var enrU = totals[ui];
+      var capU = capacities[ui];
+      if (isNaN(capU) || capU <= 0 || !enrU) {
+        html.push("<td>—</td>");
+      } else {
+        var pct = Math.round((enrU / capU) * 100);
+        html.push("<td>" + pct + "%</td>");
+      }
+    }
+    html.push("</tr>");
+    html.push("</tbody></table>");
+    wrap.innerHTML = html.join("");
   }
 
   /** Parcel GeoJSON may use SCHL_CODE with or without leading zeros; MSIDs match numerically. */
@@ -5449,6 +6787,50 @@
     );
   }
 
+  /**
+   * Short-form school name suitable for compact UI labels (legend headings,
+   * etc.). Replaces the trailing school-level phrase with its abbreviation:
+   *   "Golfview Elementary School"            → "Golfview ES"
+   *   "Sherwood Middle School"                → "Sherwood MS"
+   *   "Bayside High School"                   → "Bayside HS"
+   *   "Stone Junior/Senior High School"       → "Stone Jr/Sr HS"
+   *   "Stone Jr/Sr High School"               → "Stone Jr/Sr HS"
+   * Falls back to the full display name when no level keyword is matched.
+   */
+  function schoolShortNameFromProps(p) {
+    if (!p) return "";
+    var full = schoolDisplayNameFromProps(p) || "";
+    var out = full
+      .replace(/\s+Jr\/Sr\s+High\s+School\.?\s*$/i, " Jr/Sr HS")
+      .replace(/\s+Junior\/Senior\s+High\s+School\.?\s*$/i, " Jr/Sr HS")
+      .replace(/\s+Jr\.?\/Sr\.?\s+High\s+School\.?\s*$/i, " Jr/Sr HS")
+      .replace(/\s+Elementary\s+School\.?\s*$/i, " ES")
+      .replace(/\s+Middle\s+School\.?\s*$/i, " MS")
+      .replace(/\s+High\s+School\.?\s*$/i, " HS")
+      .replace(/\s+Elementary\.?\s*$/i, " ES")
+      .replace(/\s+Middle\.?\s*$/i, " MS")
+      .replace(/\s+High\.?\s*$/i, " HS")
+      .trim();
+    return out || full;
+  }
+
+  /** Short-form school name resolved from an MSID (uses cached schools FC). */
+  function schoolShortNameForMsid(msid) {
+    if (msid == null || isNaN(msid)) return "";
+    var fc =
+      (GEO_CACHE && GEO_CACHE.schools) ||
+      scenarioCachedSchoolsFc ||
+      null;
+    if (!fc || !fc.features) return "";
+    var n = Number(msid);
+    for (var i = 0; i < fc.features.length; i++) {
+      var ft = fc.features[i];
+      var pr = ft && ft.properties;
+      if (pr && Number(pr.SCHOOLS_ID) === n) return schoolShortNameFromProps(pr);
+    }
+    return "";
+  }
+
   /** Display name for map tooltips, dropdown, and sidebar (master CSV when present). */
   function schoolDisplayNameFromProps(p) {
     return (
@@ -5982,10 +7364,13 @@
       if (!fc || !fc.features) continue;
       for (var j = 0; j < fc.features.length; j++) {
         var f = fc.features[j];
+        var pr = f.properties || {};
         var m =
-          f.properties && f.properties.MSID != null
-            ? Number(f.properties.MSID)
-            : null;
+          pr.MSID != null
+            ? Number(pr.MSID)
+            : pr.SCHOOLS_ID != null
+              ? Number(pr.SCHOOLS_ID)
+              : null;
         if (m === msid) return layers[i].src;
       }
     }
@@ -6213,9 +7598,13 @@
     applySelectedAssignmentBoundary(msid);
   }
 
+  /** True iff the consolidated Scenario Planning page is open AND the Scenario sub-tab is active. */
   function isScenarioPlanningViewActive() {
     var panel = document.getElementById("page-scenario");
-    return !!(panel && !panel.hidden);
+    if (!panel || panel.hidden) return false;
+    var subScenario = document.getElementById("scenario-subpanel-scenario");
+    if (!subScenario) return true; /* if sub-tabs not yet wired, treat as active */
+    return !subScenario.hidden;
   }
 
   function clearScenarioBoundaryRelevantFeatureStates() {
@@ -6316,10 +7705,12 @@
       }
     };
     var destP = sch[Number(scenarioMiddleMsid)];
-    pushB(
-      scenarioDestinationBoundarySource(destP),
-      Number(scenarioMiddleMsid)
-    );
+    var destSrc = findBoundarySourceForMsid(Number(scenarioMiddleMsid));
+    if (destSrc) {
+      pushB(destSrc, Number(scenarioMiddleMsid));
+    } else if (destP) {
+      pushB(scenarioDestinationBoundarySource(destP), Number(scenarioMiddleMsid));
+    }
     for (var key in scenarioFeederChecked) {
       if (!Object.prototype.hasOwnProperty.call(scenarioFeederChecked, key)) {
         continue;
@@ -6328,12 +7719,9 @@
         continue;
       }
       var n = Number(key);
-      if (isNaN(n)) continue;
-      var p = sch[n];
-      if (!p) continue;
-      var t = (p.TYPE || "").toUpperCase();
-      if (t.indexOf("ELEMENTARY") < 0) continue;
-      pushB("es-boundaries", n);
+      if (isNaN(n) || n === Number(scenarioMiddleMsid)) continue;
+      var src = findBoundarySourceForMsid(n);
+      if (src) pushB(src, n);
     }
   }
 
@@ -6349,8 +7737,7 @@
       }
     }
     lastScenarioFeederHighlightMsids = [];
-    var panelScenario = document.getElementById("page-scenario");
-    if (!panelScenario || panelScenario.hidden) {
+    if (!isScenarioPlanningViewActive()) {
       clearScenarioBoundaryRelevantFeatureStates();
       syncAssignmentFillPaintForView();
       return;
@@ -6371,11 +7758,7 @@
       }
       if (scenarioFeederChecked[key] === false) continue;
       var n = Number(key);
-      if (isNaN(n)) continue;
-      var p = sch[n];
-      if (!p) continue;
-      var t = (p.TYPE || "").toUpperCase();
-      if (t.indexOf("ELEMENTARY") < 0) continue;
+      if (isNaN(n) || n === Number(scenarioMiddleMsid)) continue;
       try {
         map.setFeatureState(
           { source: "schools", id: n },
@@ -7111,7 +8494,7 @@
   }
 
   var SCENARIO_STACK_MIDDLE_COLOR = "#2563eb";
-  /** Dark → light; long enough that 9+ feeders do not wrap to the same hex as the first school. */
+  /** Dark → light palettes for feeder swatches and stacked-chart segments by school type. */
   var SCENARIO_STACK_ELEM_GREENS = [
     "#14532d",
     "#166534",
@@ -7127,6 +8510,98 @@
     "#ecfdf5",
     "#f0fdf4",
   ];
+  /** Shades of blue for middle-school feeders / base middle school. */
+  var SCENARIO_STACK_MS_BLUES = [
+    "#1e3a8a",
+    "#1d4ed8",
+    "#2563eb",
+    "#3b82f6",
+    "#60a5fa",
+    "#93c5fd",
+    "#bfdbfe",
+    "#dbeafe",
+    "#eff6ff",
+  ];
+  /** Shades of purple for high-school feeders / base high school. */
+  var SCENARIO_STACK_HS_PURPLES = [
+    "#4c1d95",
+    "#5b21b6",
+    "#6d28d9",
+    "#7c3aed",
+    "#8b5cf6",
+    "#a78bfa",
+    "#c4b5fd",
+    "#ddd6fe",
+    "#ede9fe",
+  ];
+  /** Shades of orange for Jr/Sr high feeders / base Jr/Sr high school. */
+  var SCENARIO_STACK_JRSR_ORANGES = [
+    "#7c2d12",
+    "#9a3412",
+    "#c2410c",
+    "#ea580c",
+    "#f97316",
+    "#fb923c",
+    "#fdba74",
+    "#fed7aa",
+    "#ffedd5",
+  ];
+
+  var SCENARIO_TYPE_GROUP_ORDER = ["elementary", "middle", "jr_sr_high", "high"];
+
+  /** Returns "elementary" | "middle" | "high" | "jr_sr_high" for a feeder row or its msid props. */
+  function scenarioFeederRowSchoolLevel(r) {
+    if (!r) return null;
+    if (r.msid != null && !isNaN(r.msid)) {
+      var m = masterRow(r.msid);
+      if (m && m.school_level) {
+        var lv = String(m.school_level).trim().toLowerCase();
+        if (
+          lv === "elementary" ||
+          lv === "middle" ||
+          lv === "high" ||
+          lv === "jr_sr_high"
+        ) {
+          return lv;
+        }
+      }
+    }
+    if (r.props) {
+      var t = String(r.props.TYPE || "").toUpperCase();
+      if (t === "JR SR HIGH") return "jr_sr_high";
+      if (t.indexOf("ELEMENTARY") >= 0) return "elementary";
+      if (t.indexOf("MIDDLE") >= 0) return "middle";
+      if (t.indexOf("HIGH") >= 0) return "high";
+    }
+    return null;
+  }
+
+  function scenarioPaletteForLevel(level) {
+    if (level === "middle") return SCENARIO_STACK_MS_BLUES;
+    if (level === "high") return SCENARIO_STACK_HS_PURPLES;
+    if (level === "jr_sr_high") return SCENARIO_STACK_JRSR_ORANGES;
+    return SCENARIO_STACK_ELEM_GREENS;
+  }
+
+  function scenarioBaseSolidColorForLevel(level) {
+    if (level === "middle") return "#1d4ed8";   /* deep blue */
+    if (level === "high") return "#6d28d9";     /* deep purple */
+    if (level === "jr_sr_high") return "#c2410c"; /* deep orange */
+    return "#15803d";                            /* deep green */
+  }
+
+  function scenarioLegendCategoryForLevel(level) {
+    if (level === "middle") {
+      return { key: "middle", label: "Feeder Middle Schools", palette: SCENARIO_STACK_MS_BLUES };
+    }
+    if (level === "high") {
+      return { key: "high", label: "Feeder High Schools", palette: SCENARIO_STACK_HS_PURPLES };
+    }
+    if (level === "jr_sr_high") {
+      return { key: "jr_sr_high", label: "Feeder Jr/Sr High Schools", palette: SCENARIO_STACK_JRSR_ORANGES };
+    }
+    return { key: "elementary", label: "Feeder Elementary Schools", palette: SCENARIO_STACK_ELEM_GREENS };
+  }
 
   /**
    * Palette index for the i-th of `count` feeders: evenly spaced when count is small
@@ -7154,6 +8629,39 @@
       greenByMsid[order[gi]] = SCENARIO_STACK_ELEM_GREENS[idx];
     }
     return greenByMsid;
+  }
+
+  /**
+   * Assign type-specific shade to each non-base feeder row keyed by msid.
+   * Returns { byMsid: { [msid]: { color, level } }, byLevel: { [level]: { msids, palette } } }.
+   * Order within each type follows feeder-row order so the chart and checklist match.
+   */
+  function assignScenarioFeederColorsByType(rows, baseMsid) {
+    var byMsid = Object.create(null);
+    var groups = Object.create(null);
+    if (!rows || !rows.length) return { byMsid: byMsid, byLevel: groups };
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      if (!r || r.isScenarioMiddleRow) continue;
+      if (r.msid == null || isNaN(r.msid)) continue;
+      if (baseMsid != null && Number(r.msid) === Number(baseMsid)) continue;
+      var lv = scenarioFeederRowSchoolLevel(r) || "elementary";
+      if (!groups[lv]) groups[lv] = { msids: [], palette: scenarioPaletteForLevel(lv) };
+      groups[lv].msids.push(Number(r.msid));
+    }
+    var lvKeys = Object.keys(groups);
+    for (var gi = 0; gi < lvKeys.length; gi++) {
+      var lvk = lvKeys[gi];
+      var grp = groups[lvk];
+      var pal = grp.palette;
+      var n = pal.length;
+      var k = grp.msids.length;
+      for (var mi = 0; mi < k; mi++) {
+        var idx = scenarioFeederGreenPaletteIndex(mi, k, n);
+        byMsid[grp.msids[mi]] = { color: pal[idx], level: lvk };
+      }
+    }
+    return { byMsid: byMsid, byLevel: groups };
   }
 
   /** All unique feeder elementary MSIDs for the scenario (same set used for checkbox swatches). */
@@ -7223,62 +8731,101 @@
     });
     labels = labels.filter(enrollmentSeriesLabelIsScenarioFuture);
 
-    var elemMsidsForColors =
-      scenarioFeederElementaryMsidsFromRows(middleMsid, feederRows);
-    if (!elemMsidsForColors.length) {
-      var seenE = {};
-      for (var wi = 0; wi < weightedSpec.length; wi++) {
-        var wm = weightedSpec[wi].msid;
-        if (wm === middleMsid || wm == null || isNaN(wm)) continue;
-        if (!seenE[wm]) {
-          seenE[wm] = true;
-          elemMsidsForColors.push(wm);
-        }
+    /* Type-aware color map: base school uses solid color for its level; non-base feeders use shades. */
+    var colorAssignments = assignScenarioFeederColorsByType(feederRows || [], middleMsid);
+    var colorByMsid = colorAssignments.byMsid;
+
+    var baseProps = schoolByMsid[middleMsid];
+    var baseMaster = masterRow(middleMsid);
+    var baseLevel = baseMaster && baseMaster.school_level
+      ? String(baseMaster.school_level).trim().toLowerCase()
+      : (baseProps ? scenarioFeederRowSchoolLevel({ props: baseProps }) : "elementary");
+    var baseColor = scenarioBaseSolidColorForLevel(baseLevel || "elementary");
+    var baseName = baseProps ? schoolNameForSelect(baseProps) : "Base school";
+
+    /* Levels actually present in the weighted spec (excluding the base). Used to dynamically build the legend. */
+    var legendLevelOrderPresent = [];
+    var seenLevels = Object.create(null);
+    var feederMsidsByLevelOrdered = Object.create(null);
+    for (var ri = 0; ri < (feederRows || []).length; ri++) {
+      var rr = feederRows[ri];
+      if (!rr || rr.isScenarioMiddleRow) continue;
+      if (rr.msid == null || isNaN(rr.msid) || Number(rr.msid) === Number(middleMsid)) continue;
+      var lv = scenarioFeederRowSchoolLevel(rr) || "elementary";
+      if (!feederMsidsByLevelOrdered[lv]) feederMsidsByLevelOrdered[lv] = [];
+      feederMsidsByLevelOrdered[lv].push(Number(rr.msid));
+    }
+    for (var olv = 0; olv < SCENARIO_TYPE_GROUP_ORDER.length; olv++) {
+      var lvKey = SCENARIO_TYPE_GROUP_ORDER[olv];
+      if (feederMsidsByLevelOrdered[lvKey] && feederMsidsByLevelOrdered[lvKey].length) {
+        legendLevelOrderPresent.push(lvKey);
+        seenLevels[lvKey] = true;
       }
     }
-    var greenByMsid = assignElementaryFeederGreenColors(elemMsidsForColors);
+
+    /* Stable segment order: base first, then feeders grouped by ES → MS → Jr/Sr → HS. */
+    var orderedFeederMsids = [];
+    for (var oi = 0; oi < legendLevelOrderPresent.length; oi++) {
+      var lvk2 = legendLevelOrderPresent[oi];
+      orderedFeederMsids = orderedFeederMsids.concat(feederMsidsByLevelOrdered[lvk2]);
+    }
+
+    var weightByMsid = {};
+    for (var wi = 0; wi < weightedSpec.length; wi++) {
+      var wx = weightedSpec[wi];
+      if (wx.msid == null || isNaN(wx.msid)) continue;
+      weightByMsid[wx.msid] = wx;
+    }
+
+    /* Categories whose members appear in the checked-on stacked totals (used to drive the legend). */
+    var anyCheckedByLevel = Object.create(null);
+    for (var ofi = 0; ofi < orderedFeederMsids.length; ofi++) {
+      var fmsid = orderedFeederMsids[ofi];
+      if (weightByMsid[fmsid]) {
+        var lv2 = scenarioFeederRowSchoolLevel({ msid: fmsid }) || "elementary";
+        anyCheckedByLevel[lv2] = true;
+      }
+    }
+    var baseInWeighted = !!weightByMsid[middleMsid];
 
     for (var li = 0; li < labels.length; li++) {
       var lab = labels[li];
       var segments = [];
       var total = 0;
 
-      for (var wm = 0; wm < weightedSpec.length; wm++) {
-        var ww = weightedSpec[wm];
-        if (ww.msid !== middleMsid) continue;
-        var pt = findSeriesPointForLabel(getSeriesCached(ww.msid), lab);
-        var val = pt != null ? Math.round(Number(pt.value) * ww.weight) : 0;
-        var mp = schoolByMsid[middleMsid];
-        var mname = mp ? schoolNameForSelect(mp) : "Middle school";
+      if (weightByMsid[middleMsid]) {
+        var ptBase = findSeriesPointForLabel(getSeriesCached(middleMsid), lab);
+        var baseVal = ptBase != null
+          ? Math.round(Number(ptBase.value) * weightByMsid[middleMsid].weight)
+          : 0;
         segments.push({
-          name: mname,
-          value: val,
-          color: SCENARIO_STACK_MIDDLE_COLOR,
+          name: baseName,
+          value: baseVal,
+          color: baseColor,
           isMiddle: true,
+          level: baseLevel || "elementary",
         });
-        total += val;
+        total += baseVal;
       }
 
-      var weightByElemMsid = {};
-      for (var wi = 0; wi < weightedSpec.length; wi++) {
-        var wx = weightedSpec[wi];
-        if (wx.msid === middleMsid || wx.msid == null || isNaN(wx.msid)) continue;
-        weightByElemMsid[wx.msid] = wx;
-      }
-      /* Lightest sits above middle (segment drawn first after middle); darkest on top — matches checkbox list top = dark, bottom = light. */
-      for (var ei = elemMsidsForColors.length - 1; ei >= 0; ei--) {
-        var emsid = elemMsidsForColors[ei];
-        var ew = weightByElemMsid[emsid];
+      /* Lightest sits above base (drawn first after base); darkest on top — matches checkbox list top = dark, bottom = light. */
+      for (var ei = orderedFeederMsids.length - 1; ei >= 0; ei--) {
+        var emsid = orderedFeederMsids[ei];
+        var ew = weightByMsid[emsid];
         if (!ew) continue;
         var ept = findSeriesPointForLabel(getSeriesCached(ew.msid), lab);
         var ev = ept != null ? Math.round(Number(ept.value) * ew.weight) : 0;
         var ep = schoolByMsid[ew.msid];
         var ename = ep ? schoolNameForSelect(ep) : String(ew.msid);
+        var info = colorByMsid[ew.msid];
+        var col = info ? info.color : SCENARIO_STACK_ELEM_GREENS[0];
+        var lvRow = info ? info.level : (scenarioFeederRowSchoolLevel({ msid: ew.msid }) || "elementary");
         segments.push({
           name: ename,
           value: ev,
-          color: greenByMsid[ew.msid] || SCENARIO_STACK_ELEM_GREENS[0],
+          color: col,
           isMiddle: false,
+          level: lvRow,
         });
         total += ev;
       }
@@ -7294,7 +8841,32 @@
     }
 
     if (maxVal <= 0) maxVal = 1;
-    return { periods: periods, maxVal: maxVal };
+    /* Factored capacity of the base school (drawn as a dashed reference line
+       across the chart). Null when the base school has no capacity recorded. */
+    var baseCapacity = null;
+    if (
+      baseMaster &&
+      baseMaster.factored_capacity_2025_26 !== "" &&
+      baseMaster.factored_capacity_2025_26 != null
+    ) {
+      var capNum = Number(baseMaster.factored_capacity_2025_26);
+      if (!isNaN(capNum) && capNum > 0) baseCapacity = capNum;
+    }
+    return {
+      periods: periods,
+      maxVal: maxVal,
+      baseCapacity: baseCapacity,
+      legend: {
+        baseName: baseName,
+        baseColor: baseColor,
+        baseLevel: baseLevel || "elementary",
+        baseInWeighted: baseInWeighted,
+        feederLevelsPresent: legendLevelOrderPresent.filter(function (lv) {
+          return !!anyCheckedByLevel[lv];
+        }),
+        baseCapacity: baseCapacity,
+      },
+    };
   }
 
   function teardownScenarioStackedChart(root) {
@@ -7310,7 +8882,7 @@
     if (!root) return;
     var noDataMsg =
       options.noDataMsg ||
-      "No merged enrollment series from 2025-26 onward for the current selection (check data/school_master.csv).";
+      "No merged enrollment data is available from 2025-26 onward for the current selection.";
     if (!stacked.periods || !stacked.periods.length) {
       root.innerHTML =
         '<p class="enrollment-chart-empty">' + noDataMsg + "</p>";
@@ -7322,9 +8894,39 @@
     }
 
     var periods = stacked.periods;
-    var maxVal = stacked.maxVal;
+    var rawMaxVal = stacked.maxVal;
+    var baseCapacity =
+      stacked.baseCapacity != null && stacked.baseCapacity > 0
+        ? Number(stacked.baseCapacity)
+        : null;
+    /* If the capacity line lies above the tallest bar, expand the chart's
+       y-domain so the line is always on-canvas with a bit of headroom. */
+    var maxVal = rawMaxVal;
+    if (baseCapacity != null && baseCapacity > maxVal) {
+      maxVal = Math.ceil(baseCapacity * 1.06);
+    }
     var n = periods.length;
-    var ml = 36;
+    /* Extra left-edge room so the two-line "[School]\nFactored Capacity"
+       label has space. Budget is sized to the longer of the two label lines
+       at ~6.4px per char (font-size 11). Clamped to a sane range. */
+    var capacityLabelExtraLeft = 0;
+    if (baseCapacity != null) {
+      var nameForBudget =
+        stacked.legend && stacked.legend.baseName
+          ? String(stacked.legend.baseName)
+          : "";
+      var capValueForBudget =
+        "Factored Capacity: " + Math.round(baseCapacity).toLocaleString();
+      var longestChars = Math.max(
+        nameForBudget.length,
+        capValueForBudget.length
+      );
+      capacityLabelExtraLeft = Math.min(
+        240,
+        Math.max(120, Math.ceil(longestChars * 6.4) + 14)
+      );
+    }
+    var ml = 36 + capacityLabelExtraLeft;
     var mb = 54;
     var mt = 42;
     var mr = 10;
@@ -7389,7 +8991,7 @@
             sh.toFixed(1) +
             '" fill="' +
             seg.color +
-            '" rx="0" pointer-events="all" style="cursor:default"/>'
+            '" rx="0" pointer-events="all" style="cursor:pointer"/>'
         );
       }
       var total = period.total;
@@ -7420,17 +9022,88 @@
           "</text>"
       );
     }
+    var legendInfo = stacked.legend || null;
+    /* Dashed reference line: base school's factored capacity. Drawn last so
+       it sits visually on top of the bars. */
+    if (baseCapacity != null) {
+      var capY = mt + ih - (baseCapacity / maxVal) * ih;
+      parts.push(
+        '<line x1="' +
+          ml +
+          '" y1="' +
+          capY.toFixed(1) +
+          '" x2="' +
+          (w - mr) +
+          '" y2="' +
+          capY.toFixed(1) +
+          '" stroke="#dc2626" stroke-width="0.9" stroke-dasharray="5 4" pointer-events="none"/>'
+      );
+      /* Two-line label sits on the LEFT side of the line, vertically centered:
+         line 1 = base school name, line 2 = "Factored Capacity: <value>". */
+      var capLabelX = ml - 6;
+      var capLabelY = capY;
+      var capSchoolName =
+        legendInfo && legendInfo.baseName ? String(legendInfo.baseName) : "";
+      var capValueText =
+        "Factored Capacity: " + Math.round(baseCapacity).toLocaleString();
+      parts.push(
+        '<text x="' +
+          capLabelX +
+          '" y="' +
+          capLabelY.toFixed(1) +
+          '" text-anchor="end" font-size="11" font-weight="600" fill="#dc2626" font-family="Libre Franklin, sans-serif" pointer-events="none">' +
+          '<tspan x="' +
+          capLabelX +
+          '" dy="-0.2em">' +
+          escapeXmlText(capSchoolName) +
+          "</tspan>" +
+          '<tspan x="' +
+          capLabelX +
+          '" dy="1.15em">' +
+          escapeXmlText(capValueText) +
+          "</tspan>" +
+          "</text>"
+      );
+    }
     parts.push("</svg>");
-    parts.push(
-      '<div class="enrollment-chart-legend" aria-hidden="true">' +
+    var legendItems = [];
+    if (legendInfo && legendInfo.baseInWeighted) {
+      legendItems.push(
         '<span><i style="background:' +
-        SCENARIO_STACK_MIDDLE_COLOR +
-        '"></i> Middle school</span>' +
-        '<span><i style="background:' +
-        SCENARIO_STACK_ELEM_GREENS[0] +
-        '"></i> Feeder elementaries (shades)</span>' +
-        "</div>"
-    );
+          escapeXmlText(legendInfo.baseColor) +
+          '"></i> Base school: ' +
+          escapeXmlText(legendInfo.baseName) +
+          "</span>"
+      );
+    }
+    if (legendInfo && legendInfo.feederLevelsPresent) {
+      for (var fli = 0; fli < legendInfo.feederLevelsPresent.length; fli++) {
+        var lv = legendInfo.feederLevelsPresent[fli];
+        var cat = scenarioLegendCategoryForLevel(lv);
+        /* Solid swatch using the darkest end of the palette, with " (shades)" hint. */
+        legendItems.push(
+          '<span><i style="background:' +
+            escapeXmlText(cat.palette[0]) +
+            '"></i> ' +
+            escapeXmlText(cat.label) +
+            " (shades)</span>"
+        );
+      }
+    }
+    if (baseCapacity != null) {
+      /* Compact dashed swatch (matches solid swatches' 12px footprint) keeps
+         the legend on 2 rows rather than wrapping to 3. */
+      legendItems.push(
+        '<span><svg width="14" height="10" viewBox="0 0 14 10" aria-hidden="true" style="vertical-align:middle;margin-right:4px;flex-shrink:0"><line x1="0" y1="5" x2="14" y2="5" stroke="#dc2626" stroke-width="0.6" stroke-dasharray="3 2"/></svg> Factored capacity</span>'
+      );
+    }
+    if (legendItems.length) {
+      parts.push(
+        '<div class="enrollment-chart-legend" aria-hidden="true">' +
+          legendItems.join("") +
+          "</div>"
+      );
+    }
     parts.push("</div>");
 
     root.innerHTML = parts.join("");
@@ -7444,6 +9117,50 @@
     var svg = root.querySelector(".scenario-enrollment-svg");
     var tip = document.getElementById("scenario-enrollment-tooltip");
     if (!svg || !tip) return;
+    var currentHoverBar = null;
+
+    function rectsForBar(barIndex) {
+      return svg.querySelectorAll('.scenario-stack-seg[data-bar="' + barIndex + '"]');
+    }
+
+    function setBarClass(barIndex, className, on) {
+      if (barIndex == null || isNaN(barIndex)) return;
+      var rects = rectsForBar(barIndex);
+      for (var ri = 0; ri < rects.length; ri++) {
+        rects[ri].classList.toggle(className, !!on);
+      }
+    }
+
+    function clearBarClass(className) {
+      var rects = svg.querySelectorAll(".scenario-stack-seg." + className);
+      for (var ri = 0; ri < rects.length; ri++) {
+        rects[ri].classList.remove(className);
+      }
+    }
+
+    function barIndexForPeriodLabel(label) {
+      for (var pi = 0; pi < periods.length; pi++) {
+        if (periods[pi] && periods[pi].label === label) return pi;
+      }
+      return null;
+    }
+
+    function syncLockedBarHighlight() {
+      clearBarClass("is-bar-locked");
+      var lockedIdx = scenarioGradeSummaryLockedLabel
+        ? barIndexForPeriodLabel(scenarioGradeSummaryLockedLabel)
+        : null;
+      if (lockedIdx != null) setBarClass(lockedIdx, "is-bar-locked", true);
+    }
+
+    function setHoverBar(barIndex) {
+      if (currentHoverBar === barIndex) return;
+      if (currentHoverBar != null) setBarClass(currentHoverBar, "is-bar-hover", false);
+      currentHoverBar = barIndex;
+      if (currentHoverBar != null) setBarClass(currentHoverBar, "is-bar-hover", true);
+    }
+
+    syncLockedBarHighlight();
 
     function showTooltipOne(periodLabel, seg, clientX, clientY) {
       if (!seg) {
@@ -7499,22 +9216,61 @@
             e.clientX,
             e.clientY
           );
+          scenarioGradeSummaryHoverLabel = period.label;
+          setHoverBar(b);
+          if (!scenarioGradeSummaryLockedLabel) {
+            renderScenarioGradeSummaryTable();
+          }
           return;
         }
       }
       hideTooltip();
+      if (scenarioGradeSummaryHoverLabel) {
+        scenarioGradeSummaryHoverLabel = null;
+        renderScenarioGradeSummaryTable();
+      }
+      setHoverBar(null);
     }
 
     function onLeave() {
       hideTooltip();
+      scenarioGradeSummaryHoverLabel = null;
+      setHoverBar(null);
+      if (!scenarioGradeSummaryLockedLabel) {
+        renderScenarioGradeSummaryTable();
+      }
+    }
+
+    function onClick(e) {
+      var t = e.target;
+      if (
+        !t ||
+        !t.classList ||
+        !t.classList.contains("scenario-stack-seg")
+      ) {
+        return;
+      }
+      var b = parseInt(t.getAttribute("data-bar"), 10);
+      var period = periods[b];
+      if (isNaN(b) || !period || !period.label) return;
+      if (scenarioGradeSummaryLockedLabel === period.label) {
+        scenarioGradeSummaryLockedLabel = null;
+      } else {
+        scenarioGradeSummaryLockedLabel = period.label;
+      }
+      scenarioGradeSummaryHoverLabel = null;
+      syncLockedBarHighlight();
+      renderScenarioGradeSummaryTable();
     }
 
     svg.addEventListener("mousemove", onMove);
     svg.addEventListener("mouseleave", onLeave);
+    svg.addEventListener("click", onClick);
 
     root._scenarioStackedCleanup = function () {
       svg.removeEventListener("mousemove", onMove);
       svg.removeEventListener("mouseleave", onLeave);
+      svg.removeEventListener("click", onClick);
       root.classList.remove("enrollment-chart--stacked");
     };
   }
@@ -7586,7 +9342,7 @@
     if (!root) return;
     var noDataMsg =
       options.noDataMsg ||
-      "No enrollment rows in data/school_master.csv for this school.";
+      "No enrollment data is available for this school.";
     if (!series || !series.length) {
       root.innerHTML =
         '<p class="enrollment-chart-empty">' + noDataMsg + "</p>";
@@ -7736,20 +9492,20 @@
       var distSeries = buildDistrictEnrollmentSeries();
       renderEnrollmentChartIntoRoot(root, distSeries, {
         noDataMsg:
-          "No enrollment rows in data/school_master.csv for district schools (appears_in_dropdown=yes).",
+          "No district-wide enrollment data is available.",
         noDataAria:
-          "District enrollment data is not available in data/school_master.csv.",
+          "District enrollment data is not available.",
         ariaLabel:
-          "District-wide enrollment bar chart: sum of calendar and projected membership for all schools with appears_in_dropdown=yes in data/school_master.csv.",
+          "District-wide enrollment bar chart: sum of calendar and projected membership across district schools.",
       });
       return;
     }
     var series = buildEnrollmentSeries(msid);
     renderEnrollmentChartIntoRoot(root, series, {
       noDataMsg:
-        "No enrollment rows in data/school_master.csv for this school.",
+        "No enrollment data is available for this school.",
       noDataAria:
-        "Enrollment data is not available for this school in data/school_master.csv.",
+        "Enrollment data is not available for this school.",
       ariaLabel:
         "Enrollment bar chart with periods for the selected school.",
     });
@@ -7986,7 +9742,7 @@
         agg,
         ethEl,
         lunchEl,
-        '<p class="demographics-pie-empty">No student demographics in data/school_master.csv for district schools (appears_in_dropdown=yes).</p>'
+        '<p class="demographics-pie-empty">No student demographics are available for district schools.</p>'
       );
       return;
     }
@@ -8200,29 +9956,109 @@
   }
 
   /**
-   * Feeder elementary rows + destination school row (middle or Jr/Sr) for the scenario panel.
+   * Build "contributing schools" rows for the consolidated Scenario tab.
+   *
+   *  - When scenarioUseFeederChainOnly is true: rows = existing matriculation feeder chain
+   *    around `destMsid`. Each row carries a real `flowProportion` so "Complete merger"
+   *    has meaningful semantics.
+   *  - Otherwise: rows = the 10 closest eligible adjacent-band schools. Each row has
+   *    `flowProportion = 1` (always full 100% absorption).
+   *
+   * The destination (base) school is appended last, marked `isScenarioMiddleRow: true`,
+   * with weight always 1.
    */
   function buildScenarioFeederRowsForDestination(destProps, destMsid, schoolsFc) {
-    var flows = SANKEY_CACHE && SANKEY_CACHE.flows ? SANKEY_CACHE.flows : [];
-    var pm = schoolPropsWithMasterType(destProps);
-    var elementaryRows;
-    if (isScenarioDestinationJrSrProps(pm)) {
-      var msHs =
-        SANKEY_CACHE && SANKEY_CACHE.msHsFlows
-          ? SANKEY_CACHE.msHsFlows
-          : [];
-      elementaryRows = getFeederElementaryRowsForJrSr(
-        pm,
-        flows,
-        msHs,
-        schoolsFc
-      );
+    var rows = [];
+    if (scenarioUseFeederChainOnly) {
+      var feederChain = computeFeederChainConsolidationCandidates(destMsid, schoolsFc);
+      for (var i = 0; i < feederChain.length; i++) {
+        var fc = feederChain[i];
+        if (!fc) continue;
+        rows.push({
+          sankeyLabel: fc.sankeyLabel || String(fc.msid),
+          msid: fc.msid,
+          props: fc.props,
+          hasEnrollment: schoolHasEnrollmentWorkbook(fc.msid),
+          flowValue: 0,
+          flowProportion: fc.flowProportion != null ? fc.flowProportion : 1,
+        });
+      }
     } else {
-      elementaryRows = getFeederElementaryRowsForMiddle(pm, flows, schoolsFc);
+      var closest = compute10ClosestEligibleSchools(destMsid, schoolsFc, 10);
+      for (var c = 0; c < closest.length; c++) {
+        var cc = closest[c];
+        rows.push({
+          sankeyLabel: schoolDisplayNameFromProps(cc.props),
+          msid: cc.msid,
+          props: cc.props,
+          hasEnrollment: schoolHasEnrollmentWorkbook(cc.msid),
+          flowValue: 0,
+          flowProportion: 1,
+          milesFromBase: cc.miles,
+        });
+      }
     }
-    return elementaryRows.concat([
-      buildScenarioMiddleFeederRow(destProps, destMsid),
-    ]);
+    /* Sort non-base rows by type group (ES → MS → Jr/Sr → HS), then by proximity (when available). */
+    rows.sort(function (a, b) {
+      var la = scenarioFeederRowSchoolLevel(a) || "elementary";
+      var lb = scenarioFeederRowSchoolLevel(b) || "elementary";
+      var ia = SCENARIO_TYPE_GROUP_ORDER.indexOf(la);
+      var ib = SCENARIO_TYPE_GROUP_ORDER.indexOf(lb);
+      if (ia < 0) ia = SCENARIO_TYPE_GROUP_ORDER.length;
+      if (ib < 0) ib = SCENARIO_TYPE_GROUP_ORDER.length;
+      if (ia !== ib) return ia - ib;
+      var ma = a.milesFromBase != null && !isNaN(a.milesFromBase) ? a.milesFromBase : Infinity;
+      var mb = b.milesFromBase != null && !isNaN(b.milesFromBase) ? b.milesFromBase : Infinity;
+      if (ma !== mb) return ma - mb;
+      var na = a.props ? schoolDisplayNameFromProps(a.props) : String(a.sankeyLabel || "");
+      var nb = b.props ? schoolDisplayNameFromProps(b.props) : String(b.sankeyLabel || "");
+      return na.localeCompare(nb);
+    });
+    /* User-added schools (only in non-feeder-chain mode) appear AFTER the auto-listed
+       rows and BEFORE the base, so the rendered list ends with auto-discovered first,
+       then user-added at the bottom of the feeder portion. */
+    if (
+      !scenarioUseFeederChainOnly &&
+      scenarioUserAddedFeederMsids &&
+      scenarioUserAddedFeederMsids.length
+    ) {
+      var seenMsids = Object.create(null);
+      for (var s = 0; s < rows.length; s++) {
+        if (rows[s].msid != null) seenMsids[Number(rows[s].msid)] = true;
+      }
+      if (destMsid != null) seenMsids[Number(destMsid)] = true;
+      for (var u = 0; u < scenarioUserAddedFeederMsids.length; u++) {
+        var um = Number(scenarioUserAddedFeederMsids[u]);
+        if (isNaN(um) || seenMsids[um]) continue;
+        seenMsids[um] = true;
+        var ufeat = scenarioFindSchoolFeatureByMsid(um, schoolsFc);
+        var uprops = ufeat ? ufeat.properties : null;
+        rows.push({
+          sankeyLabel: uprops ? schoolDisplayNameFromProps(uprops) : String(um),
+          msid: um,
+          props: uprops,
+          hasEnrollment: schoolHasEnrollmentWorkbook(um),
+          flowValue: 0,
+          flowProportion: 1,
+          isUserAdded: true,
+        });
+      }
+    }
+    rows.push(buildScenarioMiddleFeederRow(destProps, destMsid));
+    return rows;
+  }
+
+  /** Lookup a school feature by MSID from a passed FeatureCollection or the cached one. */
+  function scenarioFindSchoolFeatureByMsid(msid, schoolsFc) {
+    var fc = schoolsFc || scenarioCachedSchoolsFc;
+    if (!fc || !fc.features) return null;
+    var n = Number(msid);
+    for (var i = 0; i < fc.features.length; i++) {
+      var ft = fc.features[i];
+      var pr = ft && ft.properties;
+      if (pr && Number(pr.SCHOOLS_ID) === n) return ft;
+    }
+    return null;
   }
 
   /** Same 2025 calendar column as main dashboard ’25-26 enrollment KPI. */
@@ -8776,15 +10612,170 @@
         out.push({ msid: r.msid, weight: 1 });
         continue;
       }
+      var gradeFactor = scenarioGradeInclusionFactorForRow(r);
       var w =
         scenarioCompleteMerger
-          ? 1
-          : r.flowProportion != null && !isNaN(r.flowProportion)
-            ? r.flowProportion
-            : 1;
+          ? gradeFactor
+          : (r.flowProportion != null && !isNaN(r.flowProportion)
+              ? r.flowProportion
+              : 1) * gradeFactor;
       out.push({ msid: r.msid, weight: w });
     }
     return out;
+  }
+
+  /** Look up a school's enrollment for a given period label from its full enrollment series. */
+  function enrollmentTotalForMsidAndLabel(msid, periodLabel) {
+    if (msid == null || isNaN(msid)) return null;
+    var label = periodLabel || SCENARIO_GRADE_SUMMARY_DEFAULT_LABEL;
+    var series = buildEnrollmentSeries(msid);
+    for (var i = 0; i < series.length; i++) {
+      if (series[i].label === label) {
+        var v = Number(series[i].value);
+        return isNaN(v) ? null : v;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Per-grade enrollment contributed by a single feeder row for the given school year.
+   * - Uses student-hex grade counts (Grade column) where available to derive the
+   *   distribution shape; the same shape is applied to future years since per-grade
+   *   projections are not in the data.
+   * - Falls back to an even split across the school's `grades_served` list when
+   *   student-hex grade data is missing.
+   * - Applies the row's flow proportion (feeder-chain mode + partial merger only)
+   *   so totals match the bar chart.
+   * - Drops grades that are toggled off for this school.
+   * @param {Object} r feeder row
+   * @param {string} [periodLabel] e.g. "2025-26" (default) or "2030-31"
+   * @returns {Object<string, number>} grade canon → student count
+   */
+  function scenarioByGradeContributionForRow(r, periodLabel) {
+    var out = Object.create(null);
+    if (!r || r.msid == null || isNaN(r.msid)) return out;
+    if (!r.hasEnrollment) return out;
+    var isBase = !!r.isScenarioMiddleRow;
+    var proportion;
+    if (isBase) {
+      proportion = 1;
+    } else if (scenarioCompleteMerger) {
+      proportion = 1;
+    } else {
+      proportion =
+        r.flowProportion != null && !isNaN(r.flowProportion)
+          ? r.flowProportion
+          : 1;
+    }
+    var totalEnrollment = enrollmentTotalForMsidAndLabel(r.msid, periodLabel);
+    if (totalEnrollment == null || isNaN(totalEnrollment)) return out;
+
+    var hexByGrade = scenarioEnrollmentByGradeForMsid(r.msid);
+    var hexKeys = Object.keys(hexByGrade);
+    if (hexKeys.length) {
+      var hexTotal = 0;
+      for (var hi = 0; hi < hexKeys.length; hi++) {
+        hexTotal += hexByGrade[hexKeys[hi]] || 0;
+      }
+      if (hexTotal > 0) {
+        for (var hj = 0; hj < hexKeys.length; hj++) {
+          var gc = hexKeys[hj];
+          if (!scenarioGradeIncludedForMsid(r.msid, gc, isBase)) continue;
+          var share = (hexByGrade[gc] || 0) / hexTotal;
+          out[gc] = (out[gc] || 0) + totalEnrollment * proportion * share;
+        }
+        return out;
+      }
+    }
+    /* Fallback: even split across served grades. */
+    var served = scenarioGradeCodesForMsid(r.msid);
+    if (!served.length) return out;
+    var perGrade = totalEnrollment / served.length;
+    for (var si = 0; si < served.length; si++) {
+      var sg = served[si];
+      if (!scenarioGradeIncludedForMsid(r.msid, sg, isBase)) continue;
+      out[sg] = (out[sg] || 0) + perGrade * proportion;
+    }
+    return out;
+  }
+
+  /** Aggregate the merged scenario's by-grade enrollment for `periodLabel` across checked rows. */
+  function scenarioMergedByGradeForPeriod(periodLabel) {
+    var totals = Object.create(null);
+    for (var i = 0; i < scenarioLastFeederRows.length; i++) {
+      var r = scenarioLastFeederRows[i];
+      if (!r.hasEnrollment || r.msid == null || isNaN(r.msid)) continue;
+      if (scenarioFeederChecked[r.msid] === false) continue;
+      var contrib = scenarioByGradeContributionForRow(r, periodLabel);
+      for (var gc in contrib) {
+        totals[gc] = (totals[gc] || 0) + contrib[gc];
+      }
+    }
+    return totals;
+  }
+
+  /** Period label that should drive the by-grade summary table right now:
+   *  click-locked > hover > default ("2025-26"). */
+  function effectiveScenarioGradeSummaryLabel() {
+    if (scenarioGradeSummaryLockedLabel) return scenarioGradeSummaryLockedLabel;
+    if (scenarioGradeSummaryHoverLabel) return scenarioGradeSummaryHoverLabel;
+    return SCENARIO_GRADE_SUMMARY_DEFAULT_LABEL;
+  }
+
+  function setScenarioGradeSummaryHeadingYear(label) {
+    var span = document.getElementById("scenario-grade-summary-year");
+    if (span) span.textContent = label || SCENARIO_GRADE_SUMMARY_DEFAULT_LABEL;
+  }
+
+  function renderScenarioGradeSummaryTable() {
+    var wrap = document.getElementById("scenario-grade-summary-table-wrap");
+    if (!wrap) return;
+    var label = effectiveScenarioGradeSummaryLabel();
+    setScenarioGradeSummaryHeadingYear(label);
+    if (scenarioMiddleMsid == null || isNaN(scenarioMiddleMsid)) {
+      wrap.innerHTML =
+        '<p class="scenario-grade-summary-empty">Select a school to view enrollment by grade.</p>';
+      return;
+    }
+    var byGrade = scenarioMergedByGradeForPeriod(label);
+    var keys = Object.keys(byGrade).sort(function (a, b) {
+      var oa = charterGradeCanonToOrdinal(a);
+      var ob = charterGradeCanonToOrdinal(b);
+      return (oa != null ? oa : 99) - (ob != null ? ob : 99);
+    });
+    if (!keys.length) {
+      wrap.innerHTML =
+        '<p class="scenario-grade-summary-empty">No grade-level enrollment available for ' +
+        escapeHtml(label) +
+        ".</p>";
+      return;
+    }
+    var total = 0;
+    var rowsHtml = "";
+    for (var i = 0; i < keys.length; i++) {
+      var g = keys[i];
+      var v = byGrade[g];
+      if (v == null || isNaN(v)) v = 0;
+      var rounded = Math.round(v);
+      total += rounded;
+      rowsHtml +=
+        "<tr><th scope=\"row\">" +
+        escapeHtml(travelShedGradeDisplayLabel(g)) +
+        "</th><td>" +
+        rounded.toLocaleString() +
+        "</td></tr>";
+    }
+    var html =
+      '<table class="scenario-grade-summary-table">' +
+      '<thead><tr><th scope="col">Grade</th><th scope="col">Students</th></tr></thead>' +
+      "<tbody>" +
+      rowsHtml +
+      '<tr class="scenario-grade-summary-row--total"><th scope="row">Total</th><td>' +
+      total.toLocaleString() +
+      "</td></tr>" +
+      "</tbody></table>";
+    wrap.innerHTML = html;
   }
 
   function applyScenarioMergedUpdates() {
@@ -8807,17 +10798,17 @@
       );
       renderScenarioStackedEnrollmentChartIntoRoot(chartRoot, stacked, {
         noDataMsg:
-          "No merged enrollment series from 2025-26 onward for the current selection (check data/school_master.csv).",
+          "No merged enrollment data is available from 2025-26 onward for the current selection.",
         noDataAria: "Merged enrollment data is not available.",
         ariaLabel:
-          "Stacked enrollment by middle school and feeder elementaries from 2025-26 forward.",
+          "Stacked enrollment by base school and contributing schools from 2025-26 forward.",
       });
     } else {
       var series = buildMergedEnrollmentSeriesWeighted(weighted);
       series = filterEnrollmentSeriesScenarioFuture(series);
       renderEnrollmentChartIntoRoot(chartRoot, series, {
         noDataMsg:
-          "No merged enrollment series from 2025-26 onward for the current selection (check data/school_master.csv).",
+          "No merged enrollment data is available from 2025-26 onward for the current selection.",
         noDataAria: "Merged enrollment data is not available.",
         ariaLabel:
           "Merged enrollment bar chart from 2025-26 forward (scenario projection).",
@@ -8845,6 +10836,7 @@
         trSc.innerHTML =
           '<p class="travel-hist-empty">Select a school to view travel distances.</p>';
       }
+      renderScenarioGradeSummaryTable();
       applyScenarioFeederMapHighlights();
       syncStudentHexLayer();
       return;
@@ -8852,6 +10844,8 @@
     var agg = aggregateDemographicsMsidsWeighted(weighted);
     renderDemographicsFromAggregates(agg, ethEl, lunchEl);
     renderScenarioTravelImpactCharts();
+    updateScenarioMergedKpiSummary();
+    renderScenarioGradeSummaryTable();
     applyScenarioFeederMapHighlights();
     syncStudentHexLayer();
   }
@@ -8887,7 +10881,7 @@
         kpi.utilizationStr;
       elKpiPri.classList.remove("school-details-placeholder");
       elKpiPri.title =
-        "Key metrics from data/school_master.csv for the selected middle school.";
+        "Key metrics for the selected school.";
     }
     if (elKpiCap) {
       var capScenario =
@@ -8925,9 +10919,11 @@
       r.flowProportion != null && !isNaN(r.flowProportion)
         ? r.flowProportion
         : 1;
-    var propAmt = scenarioCompleteMerger
-      ? Math.round(enr)
-      : Math.round(enr * p);
+    var gradeFactor = r.isScenarioMiddleRow ? 1 : scenarioGradeInclusionFactorForRow(r);
+    var baseAmt = scenarioCompleteMerger
+      ? Math.round(enr * gradeFactor)
+      : Math.round(enr * p * gradeFactor);
+    var propAmt = baseAmt;
     if (propAmt > enr) {
       console.warn(
         "[Scenario] Proportional enrollment exceeds '25-26 enrollment for MSID " +
@@ -9074,7 +11070,246 @@
       if (util) {
         util.textContent = scenarioFeederUtilizationChangeText(row, pairP);
       }
+      /* Refresh "(enrollment: ...; proportional: ...)" text — proportional reflects
+       * current grade toggles and complete-merger state. The enrollment paren is
+       * the last `.scenario-feeder-name__paren` element inside the row's label. */
+      var parens = items[i].querySelectorAll(
+        ".scenario-feeder-label .scenario-feeder-name__paren"
+      );
+      if (parens.length && !row.isScenarioMiddleRow) {
+        var paren = parens[parens.length - 1];
+        var enrStr = pairP.enr != null ? pairP.enr.toLocaleString() : "—";
+        var propStr = pairP.propAmt != null ? pairP.propAmt.toLocaleString() : "—";
+        paren.textContent = scenarioUseFeederChainOnly
+          ? "('25-26 enrollment: " + enrStr + "; proportional: " + propStr + ")"
+          : "('25-26 enrollment: " + enrStr + ")";
+      }
     }
+  }
+
+  /** Parse grades_served (e.g. K-6, 7-8, 9-12) into sorted canonical codes. */
+  function parseGradesServedToCanonList(raw) {
+    var norm = normalizeGradesServedForUi(raw);
+    if (!norm) return [];
+    var t = String(norm).trim();
+    /* Single grade token. */
+    if (!/[-–]/.test(t)) {
+      var single = canonicalStudentGradeCode(t);
+      return single ? [single] : [];
+    }
+    var parts = t.split(/[-–]/);
+    if (parts.length < 2) return [];
+    var lo = canonicalStudentGradeCode(parts[0].trim());
+    var hi = canonicalStudentGradeCode(parts[parts.length - 1].trim());
+    if (!lo || !hi) return [];
+    var loOrd = charterGradeCanonToOrdinal(lo);
+    var hiOrd = charterGradeCanonToOrdinal(hi);
+    if (loOrd == null || hiOrd == null || loOrd > hiOrd) return [];
+    var out = [];
+    for (var o = loOrd; o <= hiOrd; o++) {
+      if (o === -2) out.push("PK");
+      else if (o === -1) out.push("K");
+      else if (o >= 1 && o <= 9) out.push(o < 10 ? "0" + o : String(o));
+      else if (o >= 10 && o <= 12) out.push(String(o));
+    }
+    return out;
+  }
+
+  /** Grade codes served by a school (from master CSV grades_served). */
+  function scenarioGradeCodesForMsid(msid) {
+    var m = masterRow(msid);
+    if (!m) return [];
+    return parseGradesServedToCanonList(m.grades_served);
+  }
+
+  /** Union of grade codes served by all scenario rows (used as the display universe for chips). */
+  function scenarioUnionGradeCodesFromCheckedRows() {
+    var seen = Object.create(null);
+    var out = [];
+    for (var i = 0; i < scenarioLastFeederRows.length; i++) {
+      var r = scenarioLastFeederRows[i];
+      if (!r.hasEnrollment || r.msid == null) continue;
+      var codes = scenarioGradeCodesForMsid(r.msid);
+      for (var c = 0; c < codes.length; c++) {
+        if (!seen[codes[c]]) {
+          seen[codes[c]] = true;
+          out.push(codes[c]);
+        }
+      }
+    }
+    out.sort(function (a, b) {
+      var oa = charterGradeCanonToOrdinal(a);
+      var ob = charterGradeCanonToOrdinal(b);
+      return (oa != null ? oa : 99) - (ob != null ? ob : 99);
+    });
+    return out;
+  }
+
+  /** True when a grade from `msid` is included in the merged scenario. Base school grades are always on. */
+  function scenarioGradeIncludedForMsid(msid, gradeCanon, isBaseRow) {
+    if (isBaseRow) return true;
+    if (msid == null || isNaN(msid) || !gradeCanon) return true;
+    var byMs = scenarioGradeCheckedByMsid[msid];
+    if (!byMs) return true;
+    if (byMs[gradeCanon] === false) return false;
+    return true;
+  }
+
+  /** Per-grade student counts for a school's attendance MSID from student hex export. */
+  function scenarioEnrollmentByGradeForMsid(msid) {
+    var byGrade = Object.create(null);
+    if (
+      !STUDENT_HEX_INDEX ||
+      !STUDENT_HEX_INDEX.detailsByMsid ||
+      msid == null ||
+      isNaN(msid)
+    ) {
+      return byGrade;
+    }
+    var perHex = STUDENT_HEX_INDEX.detailsByMsid[String(msid)];
+    if (!perHex) return byGrade;
+    for (var hexKey in perHex) {
+      if (!Object.prototype.hasOwnProperty.call(perHex, hexKey)) continue;
+      var arr = perHex[hexKey];
+      for (var i = 0; i < arr.length; i++) {
+        var gc = canonicalStudentGradeCode(arr[i].Grade);
+        if (!gc) continue;
+        byGrade[gc] = (byGrade[gc] || 0) + 1;
+      }
+    }
+    return byGrade;
+  }
+
+  /**
+   * Fraction of a school's '25-26 enrollment that is included given grade toggles.
+   * Uses student-hex grade counts when available; otherwise uniform across grades_served.
+   */
+  function scenarioGradeInclusionFactorForRow(r) {
+    if (!r || r.msid == null || isNaN(r.msid)) return 1;
+    if (r.isScenarioMiddleRow) return 1;
+    var byGrade = scenarioEnrollmentByGradeForMsid(r.msid);
+    var gradeKeys = Object.keys(byGrade);
+    if (gradeKeys.length) {
+      var total = 0;
+      var included = 0;
+      for (var i = 0; i < gradeKeys.length; i++) {
+        var g = gradeKeys[i];
+        var c = byGrade[g] || 0;
+        total += c;
+        if (scenarioGradeIncludedForMsid(r.msid, g, false)) included += c;
+      }
+      if (total <= 0) return 1;
+      return included / total;
+    }
+    var served = scenarioGradeCodesForMsid(r.msid);
+    if (!served.length) return 1;
+    var inc = 0;
+    for (var s = 0; s < served.length; s++) {
+      if (scenarioGradeIncludedForMsid(r.msid, served[s], false)) inc++;
+    }
+    return inc / served.length;
+  }
+
+  /** Build per-school grade toggle chips for the scenario feeder list. */
+  function buildScenarioGradeChipsForRow(r, baseMsid) {
+    var unionGrades = scenarioUnionGradeCodesFromCheckedRows();
+    if (!unionGrades.length) return null;
+    var served = scenarioGradeCodesForMsid(r.msid);
+    if (!served.length) return null;
+    var servedSet = Object.create(null);
+    for (var si = 0; si < served.length; si++) servedSet[served[si]] = true;
+    var wrap = document.createElement("div");
+    wrap.className = "scenario-feeder-grade-chips";
+    var isBase = !!r.isScenarioMiddleRow || Number(r.msid) === Number(baseMsid);
+    for (var gi = 0; gi < unionGrades.length; gi++) {
+      var gc = unionGrades[gi];
+      if (!servedSet[gc]) continue;
+      var chip = document.createElement("label");
+      chip.className = "scenario-feeder-grade-chip";
+      if (isBase) chip.classList.add("is-locked");
+      var inp = document.createElement("input");
+      inp.type = "checkbox";
+      inp.className = "scenario-feeder-grade-chip-input";
+      inp.dataset.msid = String(r.msid);
+      inp.dataset.gradeCanon = gc;
+      if (isBase) {
+        inp.checked = true;
+        inp.disabled = true;
+        chip.title = "Base school grades are always included in the merged scenario.";
+      } else {
+        var byMs = scenarioGradeCheckedByMsid[r.msid] || Object.create(null);
+        inp.checked = byMs[gc] !== false;
+        inp.addEventListener("change", function (e) {
+          var tgt = e.target;
+          var ms = Number(tgt && tgt.dataset ? tgt.dataset.msid : NaN);
+          var gcx = tgt && tgt.dataset ? tgt.dataset.gradeCanon : null;
+          if (isNaN(ms) || !gcx) return;
+          if (!scenarioGradeCheckedByMsid[ms]) {
+            scenarioGradeCheckedByMsid[ms] = Object.create(null);
+          }
+          scenarioGradeCheckedByMsid[ms][gcx] = tgt.checked;
+          var chipEl = tgt.closest(".scenario-feeder-grade-chip");
+          if (chipEl) chipEl.classList.toggle("is-off", !tgt.checked);
+          applyScenarioMergedUpdates();
+          updateScenarioFeederRemainingCells();
+        });
+      }
+      var span = document.createElement("span");
+      span.textContent = travelShedGradeDisplayLabel(gc);
+      chip.appendChild(inp);
+      chip.appendChild(span);
+      if (!inp.checked && !isBase) chip.classList.add("is-off");
+      wrap.appendChild(chip);
+    }
+    return wrap.childNodes.length ? wrap : null;
+  }
+
+  /** Update scenario KPI line with merged enrollment using base school's factored capacity. */
+  function updateScenarioMergedKpiSummary() {
+    var elKpiPri = document.getElementById("scenario-details-kpi-primary");
+    if (!elKpiPri || scenarioMiddleMsid == null || isNaN(scenarioMiddleMsid)) return;
+    var baseM = masterRow(scenarioMiddleMsid);
+    if (!baseM) return;
+    var mergedEnr = 0;
+    for (var i = 0; i < scenarioLastFeederRows.length; i++) {
+      var r = scenarioLastFeederRows[i];
+      if (!r.hasEnrollment || r.msid == null) continue;
+      if (scenarioFeederChecked[r.msid] === false) continue;
+      var pair = scenarioFeederEnrollmentProportionalPair(r);
+      if (pair.propAmt != null) mergedEnr += pair.propAmt;
+    }
+    var capStr = "—";
+    if (
+      baseM.factored_capacity_2025_26 !== "" &&
+      baseM.factored_capacity_2025_26 != null
+    ) {
+      var cn = Number(baseM.factored_capacity_2025_26);
+      if (!isNaN(cn)) capStr = cn.toLocaleString();
+    }
+    var utilStr = "—";
+    if (
+      baseM.factored_capacity_2025_26 !== "" &&
+      baseM.factored_capacity_2025_26 != null
+    ) {
+      var capN = Number(baseM.factored_capacity_2025_26);
+      if (!isNaN(capN) && capN > 0) {
+        var u = scenarioUtilizationPercentStringFromCountOverCapacity(
+          mergedEnr,
+          capN
+        );
+        if (u) utilStr = u;
+      }
+    }
+    elKpiPri.textContent =
+      "'25-26 Merged Enrollment: " +
+      mergedEnr.toLocaleString() +
+      " | Factored Capacity (base): " +
+      capStr +
+      " | Scenario Utilization: " +
+      utilStr;
+    elKpiPri.classList.remove("school-details-placeholder");
+    elKpiPri.title =
+      "Merged enrollment sums checked schools (with grade toggles and merger rules). Utilization uses the base school's factored capacity.";
   }
 
   function renderScenarioFeederList(middleMsid, rows) {
@@ -9082,11 +11317,13 @@
     var alerts = document.getElementById("scenario-data-alerts");
     if (!ul) return;
     ul.innerHTML = "";
-    var feederElemMsids = scenarioFeederElementaryMsidsFromRows(
-      middleMsid,
-      rows
-    );
-    var greenMap = assignElementaryFeederGreenColors(feederElemMsids);
+    var colorAssignments = assignScenarioFeederColorsByType(rows, middleMsid);
+    var colorByMsid = colorAssignments.byMsid;
+    var baseM = masterRow(middleMsid);
+    var baseLevel = baseM && baseM.school_level
+      ? String(baseM.school_level).trim().toLowerCase()
+      : "elementary";
+    var baseSwatchColor = scenarioBaseSolidColorForLevel(baseLevel);
     var warnings = [];
     var elemRowCount = 0;
     for (var wi = 0; wi < rows.length; wi++) {
@@ -9094,7 +11331,9 @@
     }
     if (elemRowCount === 0) {
       warnings.push(
-        "No feeder elementary schools were found in the matriculation (Sankey) data for this selection."
+        scenarioUseFeederChainOnly
+          ? "No existing feeder-chain schools were found for this selection."
+          : "No eligible adjacent schools were found within the 10-closest list for this base school."
       );
     }
     for (var i = 0; i < rows.length; i++) {
@@ -9120,15 +11359,14 @@
             ") has no enrollment row in data/school_master.csv."
         );
         warnings.push(
-          "No enrollment row in data/school_master.csv for \"" +
+          "No enrollment data available for \"" +
             escapeHtml(r.sankeyLabel) +
-            "\" (MSID " +
-            r.msid +
-            ")."
+            "\"."
         );
       }
       var li = document.createElement("li");
       li.className = "scenario-feeder-item";
+      if (r.isScenarioMiddleRow) li.classList.add("scenario-feeder-item--base");
       var id = "scenario-feeder-" + middleMsid + "-" + i;
       var label = document.createElement("label");
       label.className = "scenario-feeder-label";
@@ -9136,13 +11374,13 @@
       swatch.className = "scenario-feeder-swatch";
       swatch.setAttribute("aria-hidden", "true");
       if (r.isScenarioMiddleRow) {
-        swatch.style.background = SCENARIO_STACK_MIDDLE_COLOR;
+        swatch.style.background = baseSwatchColor;
       } else if (
         r.msid != null &&
         !isNaN(r.msid) &&
-        greenMap[r.msid]
+        colorByMsid[r.msid]
       ) {
-        swatch.style.background = greenMap[r.msid];
+        swatch.style.background = colorByMsid[r.msid].color;
       } else {
         swatch.style.background = "#e5e7eb";
       }
@@ -9181,8 +11419,14 @@
       span.appendChild(document.createTextNode(displayName + " "));
       var parenSpan = document.createElement("span");
       parenSpan.className = "scenario-feeder-name__paren";
-      parenSpan.textContent =
-        "('25-26 enrollment: " + enrStr + "; proportional: " + propStr + ")";
+      /* "Proportional" only matters in feeder-chain mode (uses historical advancement share).
+       * Otherwise we always assume 100% absorption, so we simplify the parenthetical. */
+      if (scenarioUseFeederChainOnly && !r.isScenarioMiddleRow) {
+        parenSpan.textContent =
+          "('25-26 enrollment: " + enrStr + "; proportional: " + propStr + ")";
+      } else {
+        parenSpan.textContent = "('25-26 enrollment: " + enrStr + ")";
+      }
       span.appendChild(parenSpan);
       label.appendChild(span);
       li.appendChild(label);
@@ -9235,11 +11479,15 @@
         "title",
         r.isScenarioMiddleRow
           ? "Not applicable — remaining elementary enrollment and utilization change apply to feeder elementary schools only."
-          : "2025-26 utilization (school_master.csv). New value: Remaining ES Enrollment ÷ factored capacity (2025-26). Percentages are rounded to whole numbers."
+          : "2025-26 utilization vs. scenario utilization (Remaining Feeder School Enrollment ÷ factored capacity, 2025-26). Percentages are rounded to whole numbers."
       );
       utilSpan.textContent = scenarioFeederUtilizationChangeText(r, pairPP);
       metricsWrap.appendChild(utilSpan);
       li.appendChild(metricsWrap);
+      if (r.hasEnrollment && r.msid != null) {
+        var chipsWrap = buildScenarioGradeChipsForRow(r, middleMsid);
+        if (chipsWrap) li.appendChild(chipsWrap);
+      }
       if (!r.props) {
         var un = document.createElement("span");
         un.className = "scenario-feeder-flag";
@@ -9252,6 +11500,10 @@
         li.appendChild(fl);
       }
       ul.appendChild(li);
+    }
+    if (!scenarioUseFeederChainOnly) {
+      var addLi = buildScenarioFeederAddRowElement(middleMsid, rows);
+      if (addLi) ul.appendChild(addLi);
     }
     if (alerts) {
       if (warnings.length) {
@@ -9267,11 +11519,139 @@
     }
   }
 
+  /**
+   * Builds the "Add another school" `<li>` element at the bottom of the
+   * contributing schools list. Only used when scenarioUseFeederChainOnly is
+   * false. Returns null when no other addable schools remain.
+   */
+  function buildScenarioFeederAddRowElement(middleMsid, currentRows) {
+    var fc = scenarioCachedSchoolsFc;
+    if (!fc || !fc.features) return null;
+    var taken = Object.create(null);
+    if (middleMsid != null && !isNaN(middleMsid)) taken[Number(middleMsid)] = true;
+    for (var ri = 0; ri < (currentRows || []).length; ri++) {
+      var rr = currentRows[ri];
+      if (rr && rr.msid != null && !isNaN(rr.msid)) taken[Number(rr.msid)] = true;
+    }
+    var options = [];
+    for (var fi = 0; fi < fc.features.length; fi++) {
+      var pr = fc.features[fi].properties;
+      if (!pr || pr.SCHOOLS_ID == null) continue;
+      var ms = Number(pr.SCHOOLS_ID);
+      if (isNaN(ms) || taken[ms]) continue;
+      /* Eligible adders: traditional schools with a boundary polygon and an
+         enrollment row (same gate as the base-school dropdown). */
+      if (!isScenarioDestinationSchoolMsid(ms)) continue;
+      if (!schoolHasEnrollmentWorkbook(ms)) continue;
+      options.push({ msid: ms, name: schoolNameForSelect(pr) });
+    }
+    if (!options.length) return null;
+    options.sort(function (a, b) {
+      return a.name.localeCompare(b.name);
+    });
+
+    var li = document.createElement("li");
+    li.className = "scenario-feeder-item scenario-feeder-item--add";
+    li.setAttribute(
+      "title",
+      "Search for and add any traditional school with an assignment boundary to your scenario."
+    );
+
+    var row = document.createElement("div");
+    row.className = "scenario-feeder-add-row";
+
+    var prefix = document.createElement("span");
+    prefix.className = "scenario-feeder-add-prefix";
+    prefix.textContent = "Add another school:";
+    row.appendChild(prefix);
+
+    var listId = "scenario-feeder-add-options-" + (middleMsid || 0);
+    var input = document.createElement("input");
+    input.type = "text";
+    input.id = "scenario-feeder-add-input";
+    input.className = "scenario-feeder-add-input";
+    input.setAttribute("list", listId);
+    input.setAttribute("placeholder", "Type a school name…");
+    input.setAttribute("autocomplete", "off");
+    input.setAttribute("aria-label", "Add another contributing school by name");
+    row.appendChild(input);
+
+    var datalist = document.createElement("datalist");
+    datalist.id = listId;
+    var nameToMsid = Object.create(null);
+    for (var oi = 0; oi < options.length; oi++) {
+      var opt = document.createElement("option");
+      opt.value = options[oi].name;
+      datalist.appendChild(opt);
+      nameToMsid[options[oi].name.toLowerCase()] = options[oi].msid;
+    }
+    row.appendChild(datalist);
+
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.id = "scenario-feeder-add-btn";
+    btn.className = "scenario-feeder-add-btn";
+    btn.textContent = "Add";
+    btn.disabled = true;
+    row.appendChild(btn);
+
+    var msg = document.createElement("p");
+    msg.className = "scenario-feeder-add-msg";
+    msg.setAttribute("aria-live", "polite");
+    msg.hidden = true;
+
+    function resolveMsid() {
+      var v = (input.value || "").trim().toLowerCase();
+      return v && nameToMsid[v] != null ? nameToMsid[v] : null;
+    }
+    function syncBtn() {
+      var ok = resolveMsid() != null;
+      btn.disabled = !ok;
+      if (!ok && input.value) {
+        msg.hidden = false;
+        msg.textContent =
+          "No school matches that name. Choose one from the suggestions list.";
+      } else {
+        msg.hidden = true;
+        msg.textContent = "";
+      }
+    }
+    function doAdd() {
+      var ms2 = resolveMsid();
+      if (ms2 == null) {
+        syncBtn();
+        return;
+      }
+      scenarioUserAddedFeederMsids.push(Number(ms2));
+      /* User explicitly added the school → default to checked-on. */
+      scenarioFeederChecked[Number(ms2)] = true;
+      input.value = "";
+      msg.hidden = true;
+      refreshScenarioContributingSchoolsForToggle();
+    }
+    input.addEventListener("input", syncBtn);
+    input.addEventListener("change", syncBtn);
+    input.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        doAdd();
+      }
+    });
+    btn.addEventListener("click", doAdd);
+
+    li.appendChild(row);
+    li.appendChild(msg);
+    return li;
+  }
+
   function resetScenarioPanel() {
     scenarioMiddleMsid = null;
     scenarioLastFeederRows = [];
     scenarioFeederChecked = {};
     scenarioCompleteMerger = false;
+    scenarioGradeSummaryHoverLabel = null;
+    scenarioGradeSummaryLockedLabel = null;
+    scenarioUserAddedFeederMsids = [];
     var mergerCb = document.getElementById("scenario-complete-merger");
     if (mergerCb) mergerCb.checked = false;
     var p1 = document.getElementById("scenario-details-primary");
@@ -9342,6 +11722,12 @@
       scTrTitle.textContent =
         "Scenario Travel Distances to Selected School";
     }
+    var gradeWrap = document.getElementById("scenario-grade-summary-table-wrap");
+    if (gradeWrap) {
+      gradeWrap.innerHTML =
+        '<p class="scenario-grade-summary-empty">Select a school to view enrollment by grade.</p>';
+    }
+    setScenarioGradeSummaryHeadingYear(SCENARIO_GRADE_SUMMARY_DEFAULT_LABEL);
     applyScenarioFeederMapHighlights();
     syncStudentHexLayer();
     syncTravelShedLayerFilter();
@@ -9351,6 +11737,11 @@
     scenarioSchoolByMsid = schoolByMsid;
     scenarioMiddleMsid = msid;
     scenarioFeederChecked = {};
+    scenarioGradeCheckedByMsid = Object.create(null);
+    scenarioGradeSummaryHoverLabel = null;
+    scenarioGradeSummaryLockedLabel = null;
+    scenarioUserAddedFeederMsids = [];
+    scenarioCachedSchoolsFc = schoolsFc || scenarioCachedSchoolsFc;
     var p = schoolByMsid[msid];
     if (!p) return;
     scenarioLastFeederRows = buildScenarioFeederRowsForDestination(
@@ -9361,16 +11752,63 @@
     for (var i = 0; i < scenarioLastFeederRows.length; i++) {
       var r = scenarioLastFeederRows[i];
       if (r.hasEnrollment && r.msid != null) {
+        /* Base school is checked-on by default; non-base contributing schools are off by default. */
         scenarioFeederChecked[r.msid] = !!r.isScenarioMiddleRow;
       }
     }
     updateScenarioSummaryText(p);
+    syncScenarioMergerControlVisibility();
     renderScenarioFeederList(msid, scenarioLastFeederRows);
     applyScenarioMergedUpdates();
     applySelectedSchoolHighlight(msid);
     zoomToSchoolAssignment(msid, schoolByMsid);
     syncStudentHexLayer();
     syncTravelShedLayerFilter();
+  }
+
+  /** The "Complete merger" checkbox is always visible alongside "Limit consolidation",
+   *  but it is only selectable when feeder-chain mode is on (since the merger semantics
+   *  rely on having a defined historical advancement share). */
+  function syncScenarioMergerControlVisibility() {
+    var mergerCtrl = document.getElementById("scenario-merger-control");
+    if (!mergerCtrl) return;
+    mergerCtrl.hidden = false;
+    var enabled = !!scenarioUseFeederChainOnly;
+    mergerCtrl.classList.toggle("is-disabled", !enabled);
+    var mc = document.getElementById("scenario-complete-merger");
+    if (mc) {
+      mc.disabled = !enabled;
+      if (!enabled) {
+        scenarioCompleteMerger = false;
+        mc.checked = false;
+      }
+    }
+  }
+
+  /** Rebuild contributing-schools list when the feeder-chain toggle changes (preserves base school). */
+  function refreshScenarioContributingSchoolsForToggle() {
+    if (scenarioMiddleMsid == null || isNaN(scenarioMiddleMsid)) return;
+    if (!scenarioSchoolByMsid || !scenarioCachedSchoolsFc) return;
+    var p = scenarioSchoolByMsid[scenarioMiddleMsid];
+    if (!p) return;
+    scenarioLastFeederRows = buildScenarioFeederRowsForDestination(
+      p, scenarioMiddleMsid, scenarioCachedSchoolsFc
+    );
+    /* Preserve previously-checked schools when possible. */
+    var newChecked = {};
+    for (var i = 0; i < scenarioLastFeederRows.length; i++) {
+      var r = scenarioLastFeederRows[i];
+      if (!r.hasEnrollment || r.msid == null) continue;
+      if (r.isScenarioMiddleRow) {
+        newChecked[r.msid] = true;
+      } else {
+        newChecked[r.msid] = scenarioFeederChecked[r.msid] === true;
+      }
+    }
+    scenarioFeederChecked = newChecked;
+    syncScenarioMergerControlVisibility();
+    renderScenarioFeederList(scenarioMiddleMsid, scenarioLastFeederRows);
+    applyScenarioMergedUpdates();
   }
 
   function populateScenarioSchoolSelect(schoolsFc) {
@@ -10220,7 +12658,7 @@
 
     if (!ESE_FEEDER_MATRIX || !ESE_FEEDER_MATRIX.programs || !ESE_FEEDER_MATRIX.programs.length) {
       rowPlaceholder(
-        "ESE feeder matrix could not be loaded (data/processed/ese_feeder_matrix.json)."
+        "ESE feeder information is not available."
       );
       return;
     }
@@ -10302,7 +12740,7 @@
       if (parts.enrollmentStr !== "—") {
         enrollEl.textContent = parts.enrollmentStr;
         enrollEl.classList.remove("kpi-value--placeholder");
-        enrollEl.title = "2025 calendar-year membership from data/school_master.csv.";
+        enrollEl.title = "2025-26 calendar-year membership.";
       } else {
         enrollEl.textContent = "—";
         enrollEl.classList.add("kpi-value--placeholder");
@@ -11614,7 +14052,80 @@
     if (HOMESCHOOL_HEX_GEOMETRY_FALLBACK && HOMESCHOOL_HEX_GEOMETRY_FALLBACK[k]) {
       return HOMESCHOOL_HEX_GEOMETRY_FALLBACK[k];
     }
+    /* Synthetic filler hexes (no students) — used so the sandbox map looks
+       like a contiguous mesh instead of swiss-cheese with holes. */
+    if (EMPTY_HEX_GEOMETRY && EMPTY_HEX_GEOMETRY[k]) {
+      return EMPTY_HEX_GEOMETRY[k];
+    }
     return null;
+  }
+
+  /**
+   * Returns every hex key (student-hex layer + homeschool fallback + synthetic
+   * "empty" filler mesh) whose centroid lies inside the school's assignment
+   * polygon. This is the geographic superset used by the boundary-sandbox
+   * pre-fill so that picking a base school populates the boundary with every
+   * cell visually inside the boundary polygon — including swiss-cheese holes
+   * where no grade-eligible students live.
+   *
+   * @returns {Object<string, true>}
+   */
+  function allHexKeysWithCentroidInAssignmentBoundary(msid) {
+    var out = Object.create(null);
+    if (msid == null || isNaN(Number(msid))) {
+      return out;
+    }
+    if (
+      typeof turf === "undefined" ||
+      !turf ||
+      typeof turf.point !== "function" ||
+      typeof turf.feature !== "function" ||
+      typeof turf.booleanPointInPolygon !== "function"
+    ) {
+      return out;
+    }
+    var bf = findBoundaryFeatureForMsid(Number(msid));
+    if (!bf || !bf.geometry) {
+      return out;
+    }
+    var polyFeat;
+    try {
+      polyFeat = turf.feature(bf.geometry);
+    } catch (ePoly) {
+      return out;
+    }
+    function consider(hexKey, geom) {
+      if (out[hexKey]) return;
+      if (!geom) return;
+      var ctr = polygonCentroid(geom);
+      if (!ctr || ctr.length < 2) return;
+      var inside = false;
+      try {
+        inside = turf.booleanPointInPolygon(turf.point(ctr), polyFeat);
+      } catch (eIn) {
+        inside = false;
+      }
+      if (inside) out[hexKey] = true;
+    }
+    if (STUDENT_HEX_INDEX && STUDENT_HEX_INDEX.geometryByHexKey) {
+      var gk = STUDENT_HEX_INDEX.geometryByHexKey;
+      for (var k in gk) {
+        if (Object.prototype.hasOwnProperty.call(gk, k)) consider(k, gk[k]);
+      }
+    }
+    if (HOMESCHOOL_HEX_GEOMETRY_FALLBACK) {
+      var hf = HOMESCHOOL_HEX_GEOMETRY_FALLBACK;
+      for (var hk in hf) {
+        if (Object.prototype.hasOwnProperty.call(hf, hk)) consider(hk, hf[hk]);
+      }
+    }
+    if (EMPTY_HEX_GEOMETRY) {
+      var em = EMPTY_HEX_GEOMETRY;
+      for (var ek in em) {
+        if (Object.prototype.hasOwnProperty.call(em, ek)) consider(ek, em[ek]);
+      }
+    }
+    return out;
   }
 
   /**
@@ -11803,6 +14314,155 @@
     var n = Number(msid);
     if (!isFinite(n) || isNaN(n)) return false;
     return n >= 6500 && n <= 6699;
+  }
+
+  /**
+   * Generates a set of synthetic "filler" hex polygons that close the gaps in
+   * `geometryByHexKey`, so the boundary-sandbox map appears as a contiguous
+   * hex mesh instead of swiss-cheese-with-holes wherever no students live.
+   * The filler hexes have no student data, so every aggregation naturally
+   * sees zero counts for them.
+   *
+   * Algorithm (kept intentionally simple and bounded):
+   *   1. Sample one real hex to capture its 6 vertex offsets relative to its
+   *      centroid, plus its width (east-west) and height (north-south).
+   *   2. Derive the 6 neighbor center-to-center offsets for a flat-top hex
+   *      grid (the orientation used in the source data — east/west pointy,
+   *      north/south flat).
+   *   3. Bin every existing centroid into a coarse grid for O(1) "is this
+   *      position already a hex?" lookups.
+   *   4. BFS outward from existing centroids up to `MAX_DEPTH` rings, adding
+   *      synthetic hexes at every previously-empty position. Capped at
+   *      `MAX_EMPTY` for safety.
+   *
+   * @param {Object<string, *>} geometryByHexKey
+   * @returns {Object<string, GeoJSON.Polygon>} hexKey -> filler polygon
+   */
+  function buildEmptyHexGeometryMesh(geometryByHexKey) {
+    var out = Object.create(null);
+    if (!geometryByHexKey) return out;
+    /* 1. Find a usable sample hex (6 distinct vertices). */
+    var sampleKey = null;
+    var sampleGeom = null;
+    for (var sk in geometryByHexKey) {
+      if (!Object.prototype.hasOwnProperty.call(geometryByHexKey, sk)) continue;
+      var g0 = geometryByHexKey[sk];
+      if (
+        g0 &&
+        g0.type === "Polygon" &&
+        g0.coordinates &&
+        g0.coordinates[0] &&
+        g0.coordinates[0].length >= 7
+      ) {
+        sampleKey = sk;
+        sampleGeom = g0;
+        break;
+      }
+    }
+    if (!sampleGeom) return out;
+    var sampleCentroid = polygonCentroid(sampleGeom);
+    if (!sampleCentroid) return out;
+    /* 2. Capture hex shape offsets and bbox. */
+    var ring = sampleGeom.coordinates[0];
+    var hexShape = [];
+    var hexMaxX = -Infinity, hexMinX = Infinity, hexMaxY = -Infinity, hexMinY = Infinity;
+    for (var ri = 0; ri < ring.length - 1; ri++) {
+      var ddx = ring[ri][0] - sampleCentroid[0];
+      var ddy = ring[ri][1] - sampleCentroid[1];
+      hexShape.push([ddx, ddy]);
+      if (ddx > hexMaxX) hexMaxX = ddx;
+      if (ddx < hexMinX) hexMinX = ddx;
+      if (ddy > hexMaxY) hexMaxY = ddy;
+      if (ddy < hexMinY) hexMinY = ddy;
+    }
+    if (hexShape.length !== 6) return out;
+    var w = hexMaxX - hexMinX;
+    var h = hexMaxY - hexMinY;
+    if (!isFinite(w) || !isFinite(h) || w <= 0 || h <= 0) return out;
+    /* 3. Neighbor center-to-center offsets for a flat-top hex grid. */
+    var neighborOffsets = [
+      [0, h], [0, -h],
+      [(3 * w) / 4, h / 2], [(-3 * w) / 4, h / 2],
+      [(3 * w) / 4, -h / 2], [(-3 * w) / 4, -h / 2],
+    ];
+    /* 4. Bin-based occupied lookup. binSize comfortably larger than a hex so
+       lookups stay within ±1 bin around the query. */
+    var binSize = Math.max(w, h) * 1.25;
+    var matchTolSq = (w * 0.2) * (w * 0.2); /* "same position" tolerance */
+    var occupied = Object.create(null);
+    function binKey(x, y) {
+      return Math.floor(x / binSize) + "," + Math.floor(y / binSize);
+    }
+    function addOccupiedAt(x, y) {
+      var bid = binKey(x, y);
+      if (!occupied[bid]) occupied[bid] = [];
+      occupied[bid].push([x, y]);
+    }
+    function isOccupiedAt(x, y) {
+      var bx = Math.floor(x / binSize);
+      var by = Math.floor(y / binSize);
+      for (var dx = -1; dx <= 1; dx++) {
+        for (var dy = -1; dy <= 1; dy++) {
+          var entries = occupied[(bx + dx) + "," + (by + dy)];
+          if (!entries) continue;
+          for (var i = 0; i < entries.length; i++) {
+            var ex = entries[i][0] - x;
+            var ey = entries[i][1] - y;
+            if (ex * ex + ey * ey < matchTolSq) return true;
+          }
+        }
+      }
+      return false;
+    }
+    /* Seed occupied with every existing hex centroid. Track a list of seeds
+       for the BFS frontier. */
+    var seeds = [];
+    for (var ek in geometryByHexKey) {
+      if (!Object.prototype.hasOwnProperty.call(geometryByHexKey, ek)) continue;
+      var c = polygonCentroid(geometryByHexKey[ek]);
+      if (!c) continue;
+      addOccupiedAt(c[0], c[1]);
+      seeds.push([c[0], c[1]]);
+    }
+    if (!seeds.length) return out;
+    /* 5. BFS expansion. Each iteration adds an "outward ring" of filler hexes
+       around the existing footprint. Holes inside the data are filled when
+       the BFS rings from both sides meet. */
+    var MAX_DEPTH = 3;
+    var MAX_EMPTY = 25000;
+    var fillerHexes = []; /* [[x, y], ...] */
+    var frontier = seeds;
+    for (var depth = 1; depth <= MAX_DEPTH; depth++) {
+      var nextFrontier = [];
+      for (var fi = 0; fi < frontier.length; fi++) {
+        var fx = frontier[fi][0];
+        var fy = frontier[fi][1];
+        for (var oi = 0; oi < neighborOffsets.length; oi++) {
+          var nx = fx + neighborOffsets[oi][0];
+          var ny = fy + neighborOffsets[oi][1];
+          if (isOccupiedAt(nx, ny)) continue;
+          addOccupiedAt(nx, ny);
+          fillerHexes.push([nx, ny]);
+          nextFrontier.push([nx, ny]);
+          if (fillerHexes.length >= MAX_EMPTY) break;
+        }
+        if (fillerHexes.length >= MAX_EMPTY) break;
+      }
+      if (fillerHexes.length >= MAX_EMPTY) break;
+      if (nextFrontier.length === 0) break;
+      frontier = nextFrontier;
+    }
+    /* 6. Materialize polygons for each filler hex. */
+    for (var emi = 0; emi < fillerHexes.length; emi++) {
+      var c2 = fillerHexes[emi];
+      var poly = [];
+      for (var hsi = 0; hsi < hexShape.length; hsi++) {
+        poly.push([c2[0] + hexShape[hsi][0], c2[1] + hexShape[hsi][1]]);
+      }
+      poly.push([poly[0][0], poly[0][1]]); /* close ring */
+      out["empty:" + emi] = { type: "Polygon", coordinates: [poly] };
+    }
+    return out;
   }
 
   function buildStudentHexIndex(fc) {
@@ -12196,7 +14856,7 @@
     }
     var byDet = STUDENT_HEX_INDEX.detailsByMsid;
 
-    function appendPart(msid) {
+    function appendPart(msid, isBaseRow) {
       if (msid == null || isNaN(msid)) return;
       var part = byDet[String(msid)];
       if (!part) return;
@@ -12206,7 +14866,15 @@
         if (!arr || !arr.length) continue;
         if (!combined[hexKey]) combined[hexKey] = [];
         for (var t = 0; t < arr.length; t++) {
-          combined[hexKey].push(arr[t]);
+          var det = arr[t];
+          var gc = canonicalStudentGradeCode(det.Grade);
+          if (
+            gc &&
+            !scenarioGradeIncludedForMsid(msid, gc, !!isBaseRow)
+          ) {
+            continue;
+          }
+          combined[hexKey].push(det);
         }
       }
     }
@@ -12215,7 +14883,7 @@
       var r2 = scenarioLastFeederRows[j];
       if (!r2.hasEnrollment || r2.msid == null || isNaN(r2.msid)) continue;
       if (scenarioFeederChecked[r2.msid] === false) continue;
-      appendPart(r2.msid);
+      appendPart(r2.msid, !!r2.isScenarioMiddleRow);
     }
     return combined;
   }
@@ -12626,6 +15294,43 @@
       if (dis) {
         zcb.checked = false;
       }
+    }
+    updateStudentHexLegendLabels(msid);
+  }
+
+  /**
+   * Keeps the student-residence-density map-legend labels in sync with the
+   * currently selected school. The sidebar section heading stays "Student
+   * Residence Density"; the heat-map spectrum's title is prefixed with the
+   * short-form school name ("Golfview ES Student Residence Density"). The
+   * cohort sub-labels also follow the active school ("Attending <Short>" /
+   * "Zoned to <Short>"). When no school is selected, all dynamic labels
+   * revert to their generic defaults.
+   */
+  function updateStudentHexLegendLabels(msid) {
+    var spectrumTitleEl = document.getElementById(
+      "map-density-legend-student-title"
+    );
+    var attendEl = document.getElementById("student-hex-attending-label");
+    var zonedEl = document.getElementById("student-hex-zoned-label");
+    var short = "";
+    if (msid != null && !isNaN(msid)) {
+      short = schoolShortNameForMsid(Number(msid));
+    }
+    if (spectrumTitleEl) {
+      spectrumTitleEl.textContent = short
+        ? short + " Student Residence Density"
+        : "Student Residence Density";
+    }
+    if (attendEl) {
+      attendEl.textContent = short
+        ? "Attending " + short
+        : "Attending selected school";
+    }
+    if (zonedEl) {
+      zonedEl.textContent = short
+        ? "Zoned to " + short
+        : "Zoned to selected school";
     }
   }
 
@@ -13366,6 +16071,7 @@
     if (!el) return;
     el.checked = false;
     scenarioCompleteMerger = false;
+    syncScenarioMergerControlVisibility();
     el.addEventListener("change", function () {
       scenarioCompleteMerger = el.checked;
       applyScenarioMergedUpdates();
@@ -13379,6 +16085,20 @@
           scenarioLastFeederRows
         );
       }
+    });
+  })();
+
+  (function setupScenarioFeederChainToggle() {
+    var el = document.getElementById("scenario-feeder-chain-only");
+    if (!el) return;
+    el.addEventListener("change", function () {
+      scenarioUseFeederChainOnly = el.checked;
+      if (scenarioUseFeederChainOnly) {
+        /* User-added schools only apply outside feeder-chain mode. */
+        scenarioUserAddedFeederMsids = [];
+      }
+      syncScenarioMergerControlVisibility();
+      refreshScenarioContributingSchoolsForToggle();
     });
   })();
 
@@ -13400,18 +16120,11 @@
         step: 2,
       },
       {
-        id: "sandbox",
-        tab: document.getElementById("page-tab-sandbox"),
-        panel: document.getElementById("page-sandbox"),
-        label: "Boundary Sandbox",
-        step: 3,
-      },
-      {
         id: "feedback",
         tab: document.getElementById("page-tab-feedback"),
         panel: document.getElementById("page-feedback"),
         label: "Share your Feedback",
-        step: 4,
+        step: 3,
       },
     ];
     for (var ti = 0; ti < tabs.length; ti++) {
@@ -13425,15 +16138,48 @@
       labelById[tabs[lj].id] = tabs[lj].label;
     }
 
+    /* Sub-tab wiring for the consolidated Scenario Planning page. */
+    function setScenarioSubtab(which) {
+      var which2 = which === "sandbox" ? "sandbox" : "scenario";
+      var btnScn = document.getElementById("scenario-subtab-tab-scenario");
+      var btnSbx = document.getElementById("scenario-subtab-tab-sandbox");
+      var panScn = document.getElementById("scenario-subpanel-scenario");
+      var panSbx = document.getElementById("scenario-subpanel-sandbox");
+      if (!btnScn || !btnSbx || !panScn || !panSbx) return;
+      var onScn = which2 === "scenario";
+      btnScn.classList.toggle("is-active", onScn);
+      btnSbx.classList.toggle("is-active", !onScn);
+      btnScn.setAttribute("aria-selected", onScn ? "true" : "false");
+      btnSbx.setAttribute("aria-selected", onScn ? "false" : "true");
+      panScn.hidden = !onScn;
+      panSbx.hidden = onScn;
+      if (which2 === "sandbox") {
+        renderSandboxBoundariesPanel();
+        updateSandboxSelectedHexCountUi();
+        renderSandboxSummaryTable();
+      } else {
+        refreshScenarioPanelIfVisible();
+      }
+      applyScenarioFeederMapHighlights();
+      syncStudentHexLayer();
+      syncTravelShedLayerFilter();
+      syncBoundarySandboxMapLayers();
+      requestAnimationFrame(function () {
+        if (map && typeof map.resize === "function") map.resize();
+      });
+    }
+    var btnSubScn = document.getElementById("scenario-subtab-tab-scenario");
+    var btnSubSbx = document.getElementById("scenario-subtab-tab-sandbox");
+    if (btnSubScn) btnSubScn.addEventListener("click", function () { setScenarioSubtab("scenario"); });
+    if (btnSubSbx) btnSubSbx.addEventListener("click", function () { setScenarioSubtab("sandbox"); });
+
     function setPage(pageId) {
       var active =
         pageId === "scenario"
           ? "scenario"
-          : pageId === "sandbox"
-            ? "sandbox"
-            : pageId === "feedback"
-              ? "feedback"
-              : "existing";
+          : pageId === "feedback"
+            ? "feedback"
+            : "existing";
       var activeStep = 1;
       for (var si = 0; si < tabs.length; si++) {
         if (tabs[si].id === active) {
@@ -13456,14 +16202,20 @@
         t.panel.hidden = !isOn;
       }
       if (active === "scenario") {
-        refreshScenarioPanelIfVisible();
+        /* Re-sync sub-panels (preserves which sub-tab the user was on). */
+        var keepSub = scenarioActiveSubtabId();
+        setScenarioSubtab(keepSub);
+        if (keepSub === "scenario") {
+          refreshScenarioPanelIfVisible();
+        }
       }
       applyScenarioFeederMapHighlights();
       syncStudentHexLayer();
       syncTravelShedLayerFilter();
       syncBoundarySandboxMapLayers();
-      if (active === "sandbox") {
+      if (active === "scenario" && scenarioActiveSubtabId() === "sandbox") {
         updateSandboxSelectedHexCountUi();
+        renderSandboxSummaryTable();
       }
       requestAnimationFrame(function () {
         if (map && typeof map.resize === "function") {
@@ -13994,25 +16746,53 @@
     }
   })();
 
-  (function setupBoundarySandboxBaseSchoolChange() {
-    var sb = document.getElementById("sandbox-base-school");
-    if (!sb) {
-      return;
-    }
-    sb.addEventListener("change", function () {
-      try {
-        var raw = sb.value;
-        var ms = raw !== "" && raw != null ? Number(raw) : null;
-        if (raw !== "" && raw != null && !isNaN(ms)) {
-          clearBoundarySandboxLassoRegionFill();
-          prefillBoundarySandboxZonedHexesForBaseMsid(ms);
-          requestApplyBoundarySandboxSelectionOnIdle();
-        }
-        syncTravelShedLayerFilter();
-        syncStudentHexLayer();
-        updateSandboxSelectedHexCountUi();
-      } catch (eSb) {
-        /* ignore */
+  /* The standalone #sandbox-base-school dropdown was removed in favor of per-boundary
+     base-school selects rendered inside renderSandboxBoundariesPanel(). The per-row
+     selects wire their own change handler. */
+
+  (function setupSandboxAddBoundaryButton() {
+    var btn = document.getElementById("sandbox-add-boundary-btn");
+    if (!btn) return;
+    btn.addEventListener("click", function () {
+      sandboxAddBoundary();
+      renderSandboxBoundariesPanel();
+      updateSandboxSelectedHexCountUi();
+      renderSandboxSummaryTable();
+    });
+  })();
+
+  function resetScenarioSubtabState() {
+    var sel = document.getElementById("scenario-school-select");
+    if (sel) sel.value = "";
+    var fc = document.getElementById("scenario-feeder-chain-only");
+    if (fc) fc.checked = false;
+    scenarioUseFeederChainOnly = false;
+    scenarioCompleteMerger = false;
+    syncScenarioMergerControlVisibility();
+    scenarioGradeCheckedByMsid = Object.create(null);
+    resetScenarioPanel();
+    if (sel) sel.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  /** Single "Reset scenario" button inline with the sub-tab toggle. Confirms before resetting
+   *  the currently visible sub-tab's state (Scenario Planning or Boundary Sandbox). */
+  (function setupScenarioSubtabResetButton() {
+    var btn = document.getElementById("scenario-subtab-reset-btn");
+    if (!btn) return;
+    btn.addEventListener("click", function () {
+      var which = scenarioActiveSubtabId();
+      var label = which === "sandbox" ? "Boundary Sandbox" : "Enrollment Planning";
+      var detail = which === "sandbox"
+        ? "All drawn boundaries, base-school prefills, and grade toggles will be cleared."
+        : "Your base school selection, included contributing schools, grade toggles, and merger settings will be cleared.";
+      var msg = "Reset " + label + "?\n\n" + detail + "\n\nThis cannot be undone.";
+      if (typeof window !== "undefined" && typeof window.confirm === "function") {
+        if (!window.confirm(msg)) return;
+      }
+      if (which === "sandbox") {
+        sandboxResetAll();
+      } else {
+        resetScenarioSubtabState();
       }
     });
   })();
@@ -14048,31 +16828,60 @@
         if (!t || !t.classList) {
           return;
         }
+        var activeRec = sandboxActiveBoundary();
         if (t.classList.contains("sandbox-grade-select-all")) {
           var wantAll = t.checked;
-          BOUNDARY_SANDBOX.gradeToggles = BOUNDARY_SANDBOX.gradeToggles || Object.create(null);
+          if (!activeRec) return;
+          activeRec.gradeToggles = activeRec.gradeToggles || Object.create(null);
           var rowInputs = gB.querySelectorAll("input.sandbox-grade-toggle[data-grade-canon]");
+          var blockedGradesAll = [];
           for (var si = 0; si < rowInputs.length; si++) {
             var bx = rowInputs[si];
             var gcx = bx.getAttribute("data-grade-canon");
-            if (gcx == null) {
+            if (gcx == null) continue;
+            if (wantAll && sandboxEnablingGradeWouldConflict(activeRec, gcx)) {
+              blockedGradesAll.push(gcx);
               continue;
             }
-            BOUNDARY_SANDBOX.gradeToggles[gcx] = wantAll;
+            activeRec.gradeToggles[gcx] = wantAll;
+          }
+          if (blockedGradesAll.length) {
+            var names = blockedGradesAll.map(function (gx) {
+              return travelShedGradeDisplayLabel(gx);
+            }).join(", ");
+            showSandboxOverlapNotice(
+              blockedGradesAll.length,
+              "Could not enable grades " + names +
+                " — they are already used by another boundary on a shared hex."
+            );
           }
           updateSandboxStatsPanelSummary();
+          renderSandboxBoundariesPanel();
+          renderSandboxSummaryTable();
           return;
         }
         if (!t.classList.contains("sandbox-grade-toggle")) {
           return;
         }
         var gc = t.getAttribute("data-grade-canon");
-        if (gc == null) {
+        if (gc == null || !activeRec) return;
+        activeRec.gradeToggles = activeRec.gradeToggles || Object.create(null);
+        var wantOn = !!t.checked;
+        if (wantOn && sandboxEnablingGradeWouldConflict(activeRec, gc)) {
+          /* Block + revert: a shared hex already has this grade enabled in
+             another boundary. The user must untoggle there first. */
+          t.checked = false;
+          showSandboxOverlapNotice(
+            1,
+            "Grade " + travelShedGradeDisplayLabel(gc) +
+              " is already used by another boundary on a shared hex. Untoggle it there first."
+          );
           return;
         }
-        BOUNDARY_SANDBOX.gradeToggles = BOUNDARY_SANDBOX.gradeToggles || Object.create(null);
-        BOUNDARY_SANDBOX.gradeToggles[gc] = t.checked;
+        activeRec.gradeToggles[gc] = wantOn;
         updateSandboxStatsPanelSummary();
+        renderSandboxBoundariesPanel();
+        renderSandboxSummaryTable();
       });
     }
     var aT = document.getElementById("sandbox-card-body-attendance-type");
@@ -14092,7 +16901,8 @@
         updateSandboxStatsPanelSummary();
       });
     }
-    var pSand = document.getElementById("page-sandbox");
+    var pSand = document.getElementById("scenario-subpanel-sandbox") ||
+      document.getElementById("page-sandbox");
     if (pSand) {
       pSand.addEventListener("click", function (e) {
         var t = e.target;
@@ -14115,4 +16925,1064 @@
   })();
 
   syncSandboxConfirmEditButtonStates();
+
+  /* =========================================================================
+   * Save and Share Scenario
+   * -------------------------------------------------------------------------
+   * - Single "Save and Share Scenario" button (next to "Reset scenario") opens
+   *   a modal that builds a textual summary of the active sub-tab's state,
+   *   offers a downloadable PDF, and opens the user's default email client
+   *   via `mailto:` with the body pre-filled. A deep-link URL encoding the
+   *   scenario state is appended so the recipient can re-open the same setup.
+   * - PDF generation lazy-loads jsPDF and html2canvas from CDN on first use.
+   * - On app load, if the URL hash contains a `share=...` payload, the state
+   *   is decoded and applied to the matching sub-tab.
+   * ========================================================================= */
+
+  /* Placeholder address; swap to the real district planning address before
+     deploying to production. */
+  var SHARE_DISTRICT_EMAIL = "district-planning@example.org";
+  var SHARE_HASH_KEY = "share";
+  /* Hard cap on the rendered email body so the resulting mailto: URL stays
+     under common email-client limits (Outlook for Windows is ~2000 chars). */
+  var SHARE_MAILTO_BODY_SOFT_LIMIT = 1800;
+
+  /* -------------------------------------------------------------------------
+   * Encoding helpers (base64url over a JSON payload).
+   * ------------------------------------------------------------------------- */
+
+  function shareEncodeB64Url(obj) {
+    try {
+      var s = JSON.stringify(obj);
+      var utf = unescape(encodeURIComponent(s));
+      var b64 = btoa(utf);
+      return b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function shareDecodeB64Url(s) {
+    try {
+      var t = String(s || "").replace(/-/g, "+").replace(/_/g, "/");
+      while (t.length % 4) t += "=";
+      var bin = atob(t);
+      var utf = decodeURIComponent(escape(bin));
+      return JSON.parse(utf);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /* -------------------------------------------------------------------------
+   * Scenario sub-tab: state -> compact payload, payload -> apply.
+   * ------------------------------------------------------------------------- */
+
+  function buildScenarioSharePayload(title) {
+    var p = { k: "s", t: title || "" };
+    if (scenarioMiddleMsid == null || isNaN(scenarioMiddleMsid)) return p;
+    p.b = Number(scenarioMiddleMsid);
+    p.f = scenarioUseFeederChainOnly ? 1 : 0;
+    p.m = scenarioCompleteMerger ? 1 : 0;
+    /* User-added contributing schools (only valid outside feeder-chain mode). */
+    if (
+      !scenarioUseFeederChainOnly &&
+      scenarioUserAddedFeederMsids &&
+      scenarioUserAddedFeederMsids.length
+    ) {
+      p.u = scenarioUserAddedFeederMsids.slice();
+    }
+    /* Only persist the explicit "unchecked" overrides — assume "checked" is
+       the default for any candidate row not explicitly unchecked. */
+    var c = {};
+    for (var msid in scenarioFeederChecked) {
+      if (!Object.prototype.hasOwnProperty.call(scenarioFeederChecked, msid)) continue;
+      if (scenarioFeederChecked[msid] === false) c[msid] = 0;
+    }
+    if (Object.keys(c).length) p.c = c;
+    /* Same default-is-on assumption for grade toggles. */
+    var g = {};
+    for (var ms in scenarioGradeCheckedByMsid) {
+      if (!Object.prototype.hasOwnProperty.call(scenarioGradeCheckedByMsid, ms)) continue;
+      var entry = scenarioGradeCheckedByMsid[ms];
+      if (!entry) continue;
+      var off = {};
+      var any = false;
+      for (var gc in entry) {
+        if (entry[gc] === false) { off[gc] = 0; any = true; }
+      }
+      if (any) g[ms] = off;
+    }
+    if (Object.keys(g).length) p.g = g;
+    return p;
+  }
+
+  function applyScenarioSharePayload(state) {
+    if (!state || state.k !== "s") return false;
+    /* Switch to the Scenario Planning sub-tab if needed. */
+    var subBtn = document.getElementById("scenario-subtab-tab-scenario");
+    if (subBtn && !subBtn.classList.contains("is-active")) {
+      try { subBtn.click(); } catch (e) { /* ignore */ }
+    }
+    if (state.b == null || isNaN(Number(state.b))) return false;
+    var sel = document.getElementById("scenario-school-select");
+    if (!sel) return false;
+    /* Re-running the dropdown change handler is the entry point that rebuilds
+       feeder lists + chart + tables for the chosen base school. */
+    sel.value = String(state.b);
+    try {
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+    } catch (e) { /* ignore */ }
+    /* Apply user-added contributing schools (only meaningful outside
+       feeder-chain mode). Do this BEFORE toggling feeder-chain so a fresh
+       rebuild picks them up — and so feeder-chain ON properly clears them. */
+    if (!state.f && Array.isArray(state.u) && state.u.length) {
+      var cleanU = [];
+      for (var ui = 0; ui < state.u.length; ui++) {
+        var um = Number(state.u[ui]);
+        if (!isNaN(um)) {
+          cleanU.push(um);
+          /* User-added schools default to checked-on (override applied later
+             via state.c if the sharer had explicitly unchecked them). */
+          scenarioFeederChecked[um] = true;
+        }
+      }
+      scenarioUserAddedFeederMsids = cleanU;
+      refreshScenarioContributingSchoolsForToggle();
+    }
+    /* Apply feeder-chain toggle BEFORE applying per-school checkboxes — its
+       change handler rebuilds the candidate list. */
+    var fc = document.getElementById("scenario-feeder-chain-only");
+    var wantFc = !!state.f;
+    if (fc && fc.checked !== wantFc) {
+      fc.checked = wantFc;
+      try { fc.dispatchEvent(new Event("change", { bubbles: true })); }
+      catch (e2) { /* ignore */ }
+    }
+    /* Apply complete-merger toggle (only meaningful when feeder-chain is on). */
+    var cm = document.getElementById("scenario-complete-merger");
+    var wantCm = !!state.m;
+    if (cm && cm.checked !== wantCm) {
+      cm.checked = wantCm;
+      try { cm.dispatchEvent(new Event("change", { bubbles: true })); }
+      catch (e3) { /* ignore */ }
+    }
+    /* Apply per-school include overrides. */
+    if (state.c && typeof state.c === "object") {
+      for (var msid in state.c) {
+        if (!Object.prototype.hasOwnProperty.call(state.c, msid)) continue;
+        var on = !(state.c[msid] === 0 || state.c[msid] === false);
+        scenarioFeederChecked[msid] = on;
+        var ul = document.getElementById("scenario-feeder-list");
+        if (ul) {
+          var cb = ul.querySelector('input[type="checkbox"][data-msid="' + msid + '"]:not(.scenario-feeder-grade-chip-input)');
+          if (cb) cb.checked = on;
+        }
+      }
+    }
+    /* Apply per-school per-grade overrides. */
+    if (state.g && typeof state.g === "object") {
+      for (var ms in state.g) {
+        if (!Object.prototype.hasOwnProperty.call(state.g, ms)) continue;
+        if (!scenarioGradeCheckedByMsid[ms]) {
+          scenarioGradeCheckedByMsid[ms] = Object.create(null);
+        }
+        var gobj = state.g[ms] || {};
+        for (var gc in gobj) {
+          var gOn = !(gobj[gc] === 0 || gobj[gc] === false);
+          scenarioGradeCheckedByMsid[ms][gc] = gOn;
+          var ulG = document.getElementById("scenario-feeder-list");
+          if (ulG) {
+            var sel2 = ulG.querySelector(
+              'input.scenario-feeder-grade-chip-input[data-msid="' + ms + '"][data-grade-canon="' + gc + '"]'
+            );
+            if (sel2) {
+              sel2.checked = gOn;
+              var chipEl = sel2.closest(".scenario-feeder-grade-chip");
+              if (chipEl) chipEl.classList.toggle("is-off", !gOn);
+            }
+          }
+        }
+      }
+    }
+    try { applyScenarioMergedUpdates(); } catch (e4) { /* ignore */ }
+    try {
+      if (typeof updateScenarioFeederRemainingCells === "function") {
+        updateScenarioFeederRemainingCells();
+      }
+    } catch (e5) { /* ignore */ }
+    return true;
+  }
+
+  /* -------------------------------------------------------------------------
+   * Sandbox sub-tab: state -> compact payload, payload -> apply.
+   * ------------------------------------------------------------------------- */
+
+  function buildSandboxSharePayload(title) {
+    var p = { k: "b", t: title || "", bs: [] };
+    var bs = BOUNDARY_SANDBOX.boundaries || [];
+    for (var i = 0; i < bs.length; i++) {
+      var b = bs[i];
+      var hexKeys = [];
+      for (var hk in b.selectedHexKeys) {
+        if (b.selectedHexKeys[hk]) hexKeys.push(hk);
+      }
+      var off = {};
+      if (b.gradeToggles) {
+        for (var gk in b.gradeToggles) {
+          if (b.gradeToggles[gk] === false) off[gk] = 0;
+        }
+      }
+      var atOff = {};
+      if (b.attendanceTypeToggles) {
+        for (var ak in b.attendanceTypeToggles) {
+          if (b.attendanceTypeToggles[ak] === false) atOff[ak] = 0;
+        }
+      }
+      p.bs.push({
+        n: b.name || "",
+        b: b.baseMsid != null && !isNaN(b.baseMsid) ? Number(b.baseMsid) : null,
+        h: hexKeys,
+        g: Object.keys(off).length ? off : undefined,
+        a: Object.keys(atOff).length ? atOff : undefined,
+      });
+    }
+    return p;
+  }
+
+  function applySandboxSharePayload(state) {
+    if (!state || state.k !== "b") return false;
+    var subBtn = document.getElementById("scenario-subtab-tab-sandbox");
+    if (subBtn && !subBtn.classList.contains("is-active")) {
+      try { subBtn.click(); } catch (e) { /* ignore */ }
+    }
+    if (!Array.isArray(state.bs)) return false;
+    /* Reset to a single empty boundary, then overwrite it and add more. */
+    try { sandboxResetAll(); } catch (e2) { /* ignore */ }
+    for (var i = 0; i < state.bs.length && i < SANDBOX_MAX_BOUNDARIES; i++) {
+      if (i > 0) {
+        try { sandboxAddBoundary(); } catch (eA) { /* ignore */ }
+      }
+      var dst = BOUNDARY_SANDBOX.boundaries[i];
+      if (!dst) continue;
+      var src = state.bs[i] || {};
+      if (typeof src.n === "string" && src.n.trim()) dst.name = src.n;
+      if (src.b != null && !isNaN(Number(src.b))) dst.baseMsid = Number(src.b);
+      if (Array.isArray(src.h)) {
+        dst.selectedHexKeys = Object.create(null);
+        for (var hi = 0; hi < src.h.length; hi++) {
+          var hKey = String(src.h[hi]);
+          dst.selectedHexKeys[hKey] = true;
+          try {
+            if (typeof map !== "undefined" && map && map.setFeatureState) {
+              map.setFeatureState(
+                { source: "boundary-sandbox-hex", id: hKey },
+                { boundaryId: dst.id }
+              );
+            }
+          } catch (eF) { /* ignore */ }
+        }
+        dst.confirmedHexKeysSnapshot = shallowCopyHexKeyBag(dst.selectedHexKeys);
+      }
+      if (src.g && typeof src.g === "object") {
+        dst.gradeToggles = dst.gradeToggles || Object.create(null);
+        for (var gk2 in src.g) {
+          dst.gradeToggles[gk2] = !(src.g[gk2] === 0 || src.g[gk2] === false);
+        }
+      }
+      if (src.a && typeof src.a === "object") {
+        dst.attendanceTypeToggles = dst.attendanceTypeToggles || Object.create(null);
+        for (var ak2 in src.a) {
+          dst.attendanceTypeToggles[ak2] = !(src.a[ak2] === 0 || src.a[ak2] === false);
+        }
+      }
+    }
+    try { renderSandboxBoundariesPanel(); } catch (eP) { /* ignore */ }
+    try { updateSandboxSelectedHexCountUi(); } catch (eP2) { /* ignore */ }
+    try { renderSandboxSummaryTable(); } catch (eP3) { /* ignore */ }
+    try { syncSandboxActiveBoundaryPaints(); } catch (eP4) { /* ignore */ }
+    return true;
+  }
+
+  /* -------------------------------------------------------------------------
+   * Textual summary builders (Scenario + Sandbox).
+   * Both return: { defaultTitle: string, lines: string[] }
+   * `lines` is the per-line body without comments / deep-link suffix.
+   * ------------------------------------------------------------------------- */
+
+  function buildScenarioSummaryText() {
+    var lines = [];
+    var defaultTitle = "Enrollment Planning summary";
+    if (scenarioMiddleMsid == null || isNaN(scenarioMiddleMsid)) {
+      lines.push("No base school selected yet.");
+      return { defaultTitle: defaultTitle, lines: lines };
+    }
+    var baseM = masterRow(scenarioMiddleMsid);
+    var baseName = baseM && baseM.school_name
+      ? String(baseM.school_name).trim()
+      : ("School " + scenarioMiddleMsid);
+    defaultTitle = "Scenario: " + baseName;
+    lines.push("Sub-tab: Enrollment Planning");
+    lines.push("Base receiving school: " + baseName + " (MSID " + scenarioMiddleMsid + ")");
+    lines.push(
+      "Candidate-school mode: " +
+        (scenarioUseFeederChainOnly
+          ? "Existing feeder chain"
+          : "10 closest eligible schools")
+    );
+    if (scenarioUseFeederChainOnly) {
+      lines.push(
+        "Merger: " +
+          (scenarioCompleteMerger
+            ? "Complete (100% of each contributing school's enrollment)"
+            : "Proportional (uses historical advancement share)")
+      );
+    } else {
+      lines.push("Merger: Complete (assumed when not restricted to feeder chain)");
+    }
+    /* KPI line, if rendered. */
+    var elKpi = document.getElementById("scenario-details-kpi-primary");
+    if (elKpi && elKpi.textContent && !elKpi.classList.contains("school-details-placeholder")) {
+      lines.push("");
+      lines.push(elKpi.textContent.trim());
+    }
+    /* Contributing schools list. */
+    lines.push("");
+    lines.push("Contributing schools (checked = included):");
+    var rows = scenarioLastFeederRows || [];
+    if (!rows.length) {
+      lines.push("  (no candidates)");
+    } else {
+      for (var i = 0; i < rows.length; i++) {
+        var r = rows[i];
+        if (r.msid == null || isNaN(r.msid)) continue;
+        var rMaster = masterRow(r.msid);
+        var rName = rMaster && rMaster.school_name
+          ? String(rMaster.school_name).trim()
+          : r.sankeyLabel || ("School " + r.msid);
+        var isChecked = scenarioFeederChecked[r.msid] !== false;
+        var mark = isChecked ? "[X]" : "[ ]";
+        var pairPP = scenarioFeederEnrollmentProportionalPair(r);
+        var enrStr = pairPP.enr != null ? pairPP.enr.toLocaleString() : "—";
+        var baseTag = r.isScenarioMiddleRow ? " (base)" : "";
+        var roleHint = "";
+        if (scenarioUseFeederChainOnly && !r.isScenarioMiddleRow && pairPP.propAmt != null) {
+          roleHint = "; proportional " + pairPP.propAmt.toLocaleString();
+        }
+        lines.push("  " + mark + " " + rName + baseTag + " — '25-26 enrollment " + enrStr + roleHint);
+        /* If any grades are toggled off, surface that. */
+        var byMs = scenarioGradeCheckedByMsid[r.msid];
+        if (!r.isScenarioMiddleRow && byMs) {
+          var offGrades = [];
+          for (var gc in byMs) {
+            if (byMs[gc] === false) offGrades.push(travelShedGradeDisplayLabel(gc));
+          }
+          if (offGrades.length) {
+            lines.push("        Grades excluded: " + offGrades.join(", "));
+          }
+        }
+      }
+    }
+    /* Enrollment-by-grade summary for the active period. */
+    var label = (typeof effectiveScenarioGradeSummaryLabel === "function")
+      ? effectiveScenarioGradeSummaryLabel()
+      : SCENARIO_GRADE_SUMMARY_DEFAULT_LABEL;
+    var byGrade = (typeof scenarioMergedByGradeForPeriod === "function")
+      ? scenarioMergedByGradeForPeriod(label)
+      : null;
+    if (byGrade) {
+      var gKeys = Object.keys(byGrade).sort(function (a, b) {
+        var oa = (typeof charterGradeCanonToOrdinal === "function")
+          ? charterGradeCanonToOrdinal(a) : 99;
+        var ob = (typeof charterGradeCanonToOrdinal === "function")
+          ? charterGradeCanonToOrdinal(b) : 99;
+        return (oa != null ? oa : 99) - (ob != null ? ob : 99);
+      });
+      if (gKeys.length) {
+        lines.push("");
+        lines.push(label + " Enrollment by Grade (merged):");
+        var totalG = 0;
+        for (var gi = 0; gi < gKeys.length; gi++) {
+          var gk = gKeys[gi];
+          var v = byGrade[gk];
+          if (v == null || isNaN(v)) v = 0;
+          var rounded = Math.round(v);
+          totalG += rounded;
+          lines.push("  Grade " + travelShedGradeDisplayLabel(gk) + ": " + rounded.toLocaleString());
+        }
+        lines.push("  Total: " + totalG.toLocaleString());
+      }
+    }
+    return { defaultTitle: defaultTitle, lines: lines };
+  }
+
+  function buildSandboxSummaryText() {
+    var lines = [];
+    var defaultTitle = "Boundary Sandbox summary";
+    var bs = (BOUNDARY_SANDBOX.boundaries || []);
+    lines.push("Sub-tab: Boundary Sandbox");
+    lines.push("Boundaries: " + bs.length + " / " + SANDBOX_MAX_BOUNDARIES);
+    for (var i = 0; i < bs.length; i++) {
+      var b = bs[i];
+      lines.push("");
+      lines.push("Boundary " + (i + 1) + ": " + (b.name || ("Boundary " + (i + 1))));
+      var baseLine = "  Base school: ";
+      if (b.baseMsid != null && !isNaN(b.baseMsid)) {
+        var bM = masterRow(b.baseMsid);
+        baseLine += (bM && bM.school_name)
+          ? (String(bM.school_name).trim() + " (MSID " + b.baseMsid + ")")
+          : ("MSID " + b.baseMsid);
+      } else {
+        baseLine += "(none)";
+      }
+      lines.push(baseLine);
+      var nHex = 0;
+      for (var hk in b.selectedHexKeys) { if (b.selectedHexKeys[hk]) nHex++; }
+      lines.push("  Selected hexes: " + nHex.toLocaleString());
+      /* Grade toggles that are explicitly off. */
+      if (b.gradeToggles) {
+        var offG = [];
+        for (var gg in b.gradeToggles) {
+          if (b.gradeToggles[gg] === false) offG.push(travelShedGradeDisplayLabel(gg));
+        }
+        if (offG.length) lines.push("  Grades excluded: " + offG.join(", "));
+      }
+      if (b.attendanceTypeToggles) {
+        var offA = [];
+        for (var aa in b.attendanceTypeToggles) {
+          if (b.attendanceTypeToggles[aa] === false) offA.push(String(aa));
+        }
+        if (offA.length) lines.push("  Attendance types excluded: " + offA.join(", "));
+      }
+    }
+    /* Append summary table (read straight from rendered DOM for accuracy). */
+    var sumWrap = document.getElementById("sandbox-summary-table-wrap");
+    var table = sumWrap ? sumWrap.querySelector("table.sandbox-summary-table") : null;
+    if (table) {
+      lines.push("");
+      lines.push("Summary table:");
+      var headerCells = table.querySelectorAll("thead th");
+      var headers = [];
+      for (var hci = 0; hci < headerCells.length; hci++) {
+        headers.push(headerCells[hci].textContent.trim());
+      }
+      if (headers.length) {
+        lines.push("  " + headers.join(" | "));
+      }
+      var bodyRows = table.querySelectorAll("tbody tr");
+      for (var bri = 0; bri < bodyRows.length; bri++) {
+        var cells = bodyRows[bri].querySelectorAll("th,td");
+        var vals = [];
+        for (var ci = 0; ci < cells.length; ci++) {
+          vals.push(cells[ci].textContent.trim().replace(/\s+/g, " "));
+        }
+        lines.push("  " + vals.join(" | "));
+      }
+    }
+    return { defaultTitle: defaultTitle, lines: lines };
+  }
+
+  /* -------------------------------------------------------------------------
+   * Dialog wiring.
+   * ------------------------------------------------------------------------- */
+
+  function buildShareDeepLinkUrl(payload) {
+    var enc = shareEncodeB64Url(payload);
+    if (!enc) return "";
+    var base = window.location.origin + window.location.pathname + window.location.search;
+    return base + "#" + SHARE_HASH_KEY + "=" + enc;
+  }
+
+  function buildShareBodyText(opts) {
+    var which = scenarioActiveSubtabId();
+    var summary = which === "sandbox"
+      ? buildSandboxSummaryText()
+      : buildScenarioSummaryText();
+    var title = (opts && opts.title) ? String(opts.title).trim() : "";
+    if (!title) title = summary.defaultTitle;
+    var comments = (opts && opts.comments) ? String(opts.comments).trim() : "";
+    var dt = new Date();
+    var dateStr = dt.toLocaleDateString(undefined, {
+      year: "numeric", month: "short", day: "numeric"
+    }) + " " + dt.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+
+    var body = [];
+    body.push("Title: " + title);
+    body.push("Generated: " + dateStr);
+    body.push("");
+    body.push.apply(body, summary.lines);
+    if (comments) {
+      body.push("");
+      body.push("Comments:");
+      body.push(comments);
+    }
+    /* Deep-link suffix. */
+    var payload = which === "sandbox"
+      ? buildSandboxSharePayload(title)
+      : buildScenarioSharePayload(title);
+    var url = buildShareDeepLinkUrl(payload);
+    if (url) {
+      body.push("");
+      body.push("Open this scenario in the dashboard:");
+      body.push(url);
+    }
+    body.push("");
+    body.push("— Sent from the Brevard K-8 Engagement Scenario Dashboard.");
+    return body.join("\n");
+  }
+
+  function buildShareMailtoUrl(opts) {
+    var title = (opts && opts.title) ? String(opts.title).trim() : "";
+    if (!title) title = "Scenario Dashboard Summary";
+    var to = (opts && opts.to) ? String(opts.to).trim() : "";
+    var cc = (opts && opts.cc) ? String(opts.cc).trim() : "";
+    var body = (opts && opts.body) ? String(opts.body) : "";
+    /* Soft-truncate the body to stay within typical mailto: limits. The deep
+       link will be the last line, so trim from the middle of the structured
+       portion if necessary, preserving the URL at the end. */
+    if (body.length > SHARE_MAILTO_BODY_SOFT_LIMIT) {
+      var deepLinkIdx = body.lastIndexOf("Open this scenario in the dashboard:");
+      if (deepLinkIdx > 0) {
+        var head = body.substring(0, Math.max(0, SHARE_MAILTO_BODY_SOFT_LIMIT - 600));
+        var tail = body.substring(deepLinkIdx);
+        body = head + "\n\n[Summary truncated for email size — full version is in the attached PDF.]\n\n" + tail;
+      } else if (body.length > SHARE_MAILTO_BODY_SOFT_LIMIT) {
+        body = body.substring(0, SHARE_MAILTO_BODY_SOFT_LIMIT) +
+          "\n\n[Summary truncated for email size — full version is in the attached PDF.]";
+      }
+    }
+    var params = [];
+    params.push("subject=" + encodeURIComponent(title));
+    params.push("body=" + encodeURIComponent(body));
+    if (cc) params.push("cc=" + encodeURIComponent(cc));
+    var toEnc = to ? encodeURIComponent(to) : "";
+    return "mailto:" + toEnc + "?" + params.join("&");
+  }
+
+  function shareIsLikelyEmail(s) {
+    if (!s) return false;
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(s).trim());
+  }
+
+  function shareStatus(text, kind) {
+    var el = document.getElementById("share-scenario-status");
+    if (!el) return;
+    el.textContent = text || "";
+    el.classList.remove("is-error", "is-success");
+    if (kind === "error") el.classList.add("is-error");
+    if (kind === "success") el.classList.add("is-success");
+  }
+
+  function shareDialogRefreshPreview() {
+    var titleEl = document.getElementById("share-scenario-title-input");
+    var commentsEl = document.getElementById("share-scenario-comments-input");
+    var preEl = document.getElementById("share-scenario-preview-pre");
+    if (!preEl) return;
+    var body = buildShareBodyText({
+      title: titleEl ? titleEl.value : "",
+      comments: commentsEl ? commentsEl.value : ""
+    });
+    preEl.textContent = body;
+  }
+
+  function shareDialogPopulateDefaults() {
+    var titleEl = document.getElementById("share-scenario-title-input");
+    var districtSpan = document.getElementById("share-scenario-district-email");
+    var helperEl = document.getElementById("share-scenario-helper");
+    var which = scenarioActiveSubtabId();
+    var summary = which === "sandbox"
+      ? buildSandboxSummaryText()
+      : buildScenarioSummaryText();
+    if (titleEl && !titleEl.value.trim()) {
+      titleEl.value = summary.defaultTitle;
+    }
+    if (districtSpan) districtSpan.textContent = "(" + SHARE_DISTRICT_EMAIL + ")";
+    if (helperEl) {
+      helperEl.textContent = which === "sandbox"
+        ? "Email a summary of your current Boundary Sandbox setup. Your default email client will open with the message pre-filled — you click Send. Attach the downloaded PDF for a richer summary."
+        : "Email a summary of your current Scenario Planning setup. Your default email client will open with the message pre-filled — you click Send. Attach the downloaded PDF for a richer summary.";
+    }
+    shareDialogRefreshPreview();
+    shareStatus("", null);
+  }
+
+  function shareDialogOpen() {
+    var overlay = document.getElementById("share-scenario-overlay");
+    if (!overlay) return;
+    overlay.hidden = false;
+    shareDialogPopulateDefaults();
+    /* Focus the title field for quick edits. */
+    var titleEl = document.getElementById("share-scenario-title-input");
+    if (titleEl) {
+      try { titleEl.focus(); titleEl.select(); } catch (e) { /* ignore */ }
+    }
+    document.addEventListener("keydown", shareDialogKeydownHandler);
+  }
+
+  function shareDialogClose() {
+    var overlay = document.getElementById("share-scenario-overlay");
+    if (!overlay) return;
+    overlay.hidden = true;
+    document.removeEventListener("keydown", shareDialogKeydownHandler);
+  }
+
+  function shareDialogKeydownHandler(e) {
+    if (e && e.key === "Escape") {
+      e.preventDefault();
+      shareDialogClose();
+    }
+  }
+
+  function shareDialogHandleSend() {
+    var titleEl = document.getElementById("share-scenario-title-input");
+    var recipientEl = document.getElementById("share-scenario-recipient-input");
+    var districtEl = document.getElementById("share-scenario-district-input");
+    var commentsEl = document.getElementById("share-scenario-comments-input");
+    var to = recipientEl ? recipientEl.value.trim() : "";
+    var cc = districtEl && districtEl.checked ? SHARE_DISTRICT_EMAIL : "";
+    if (!to && !cc) {
+      shareStatus("Add a recipient email, or check 'share with district planning', to send.", "error");
+      if (recipientEl) recipientEl.focus();
+      return;
+    }
+    if (to && !shareIsLikelyEmail(to)) {
+      shareStatus("That doesn't look like a valid email address.", "error");
+      if (recipientEl) recipientEl.focus();
+      return;
+    }
+    var body = buildShareBodyText({
+      title: titleEl ? titleEl.value : "",
+      comments: commentsEl ? commentsEl.value : ""
+    });
+    var url = buildShareMailtoUrl({
+      to: to,
+      cc: cc,
+      title: titleEl ? titleEl.value : "",
+      body: body
+    });
+    try {
+      window.location.href = url;
+      shareStatus("Opening your email client…", "success");
+    } catch (e) {
+      shareStatus("Could not open the email client automatically. Copy the preview text and paste it into a new email.", "error");
+    }
+  }
+
+  /* -------------------------------------------------------------------------
+   * PDF generation (lazy-load jsPDF + html2canvas from CDN).
+   * ------------------------------------------------------------------------- */
+
+  /**
+   * jsPDF's built-in Helvetica is WinAnsi-encoded (Windows-1252). Any text
+   * passed to doc.text() that contains a character outside that encoding
+   * corrupts the entire string in the rendered PDF — characters get mangled
+   * into sequences like "&C&o&n&t..." This helper transliterates common
+   * non-WinAnsi glyphs (arrows, check marks, etc.) and replaces anything
+   * else outside Windows-1252 with "?" so PDF output is always readable.
+   * Used only for PDF text — UI/email paths still keep the original glyphs.
+   */
+  function sharePdfSafeText(s) {
+    if (s == null) return "";
+    return String(s)
+      /* Arrows. */
+      .replace(/\u2192/g, "->")
+      .replace(/\u2190/g, "<-")
+      .replace(/\u2191/g, "^")
+      .replace(/\u2193/g, "v")
+      .replace(/\u21D2/g, "=>")
+      .replace(/\u21D0/g, "<=")
+      .replace(/\u21C4|\u2194/g, "<->")
+      /* Check / cross marks. */
+      .replace(/\u2713/g, "[x]")
+      .replace(/\u2717/g, "[ ]")
+      /* Fallback: replace anything outside WinAnsi-1252 with "?". The
+         allow-list keeps the common CP1252 supplemental code points
+         (curly quotes, em/en dash, ellipsis, bullet, trademark, euro, etc.)
+         while stripping arrows, mathematical symbols, CJK, etc. */
+      .replace(
+        /[^\x00-\xff\u0152\u0153\u0160\u0161\u017D\u017E\u0178\u0192\u02C6\u02DC\u2013\u2014\u2018-\u201D\u201E\u2020-\u2022\u2026\u2030\u2039\u203A\u20AC\u2122]/g,
+        "?"
+      );
+  }
+
+  /** Apply sharePdfSafeText to each element of an array of lines. */
+  function sharePdfSafeLines(arr) {
+    if (!Array.isArray(arr)) return [];
+    var out = new Array(arr.length);
+    for (var i = 0; i < arr.length; i++) out[i] = sharePdfSafeText(arr[i]);
+    return out;
+  }
+
+  var SHARE_PDF_LIBS_PROMISE = null;
+  function shareLoadPdfLibs() {
+    if (SHARE_PDF_LIBS_PROMISE) return SHARE_PDF_LIBS_PROMISE;
+    SHARE_PDF_LIBS_PROMISE = new Promise(function (resolve, reject) {
+      function loadScript(src) {
+        return new Promise(function (res, rej) {
+          var existing = document.querySelector('script[data-share-lib="' + src + '"]');
+          if (existing) { res(); return; }
+          var s = document.createElement("script");
+          s.src = src;
+          s.async = true;
+          s.setAttribute("data-share-lib", src);
+          s.onload = function () { res(); };
+          s.onerror = function () { rej(new Error("Failed to load " + src)); };
+          document.head.appendChild(s);
+        });
+      }
+      Promise.all([
+        loadScript("https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"),
+        loadScript("https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js")
+      ])
+        .then(function () {
+          var jsPDF = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
+          var html2canvas = window.html2canvas;
+          if (!jsPDF || !html2canvas) {
+            reject(new Error("PDF libraries did not initialize"));
+            return;
+          }
+          resolve({ jsPDF: jsPDF, html2canvas: html2canvas });
+        })
+        .catch(function (err) {
+          SHARE_PDF_LIBS_PROMISE = null; /* allow retry on next click */
+          reject(err);
+        });
+    });
+    return SHARE_PDF_LIBS_PROMISE;
+  }
+
+  /**
+   * Captures the Mapbox GL canvas as a PNG dataUrl for the Save & Share PDF.
+   * Forces a fresh repaint and waits for the next `render` event (capped by a
+   * small timeout) before snapshotting, so the WebGL drawing buffer is
+   * guaranteed to be up to date. Requires the map to be initialized with
+   * `preserveDrawingBuffer: true`; otherwise the resulting image is blank.
+   * Returns null on any failure so the PDF export can continue without it.
+   */
+  function captureMapCanvasForPdf() {
+    return new Promise(function (resolve) {
+      if (typeof map === "undefined" || !map || typeof map.getCanvas !== "function") {
+        resolve(null);
+        return;
+      }
+      function snapshot() {
+        try {
+          var cnv = map.getCanvas();
+          var dataUrl = cnv.toDataURL("image/png");
+          if (!dataUrl || dataUrl.length < 100) {
+            resolve(null);
+            return;
+          }
+          resolve({ dataUrl: dataUrl, width: cnv.width, height: cnv.height });
+        } catch (e) {
+          resolve(null);
+        }
+      }
+      var done = false;
+      function once() {
+        if (done) return;
+        done = true;
+        try { map.off("render", once); } catch (eOff) { /* ignore */ }
+        try { map.off("idle", once); } catch (eOff2) { /* ignore */ }
+        /* Run on the next frame so the freshly-rendered buffer is committed. */
+        if (typeof requestAnimationFrame === "function") {
+          requestAnimationFrame(snapshot);
+        } else {
+          setTimeout(snapshot, 16);
+        }
+      }
+      try { map.once("render", once); } catch (eOn) { /* ignore */ }
+      try { map.once("idle", once); } catch (eOn2) { /* ignore */ }
+      try {
+        if (typeof map.triggerRepaint === "function") map.triggerRepaint();
+      } catch (eR) { /* ignore */ }
+      /* Belt-and-suspenders: if neither event fires within 750ms (rare; e.g.
+         map already idle and no style changes pending), force a capture. */
+      setTimeout(once, 750);
+    });
+  }
+
+  /** Capture an element to a canvas, returning { dataUrl, width, height }
+   *  in image pixel units. Uses html2canvas under the hood. */
+  function shareCaptureElement(el, html2canvas) {
+    if (!el) return Promise.resolve(null);
+    return html2canvas(el, {
+      backgroundColor: "#ffffff",
+      scale: window.devicePixelRatio || 1,
+      useCORS: true,
+      logging: false
+    }).then(function (canvas) {
+      return {
+        dataUrl: canvas.toDataURL("image/png"),
+        width: canvas.width,
+        height: canvas.height
+      };
+    }).catch(function () {
+      return null;
+    });
+  }
+
+  function shareSanitizeFileName(s) {
+    var t = String(s || "scenario").trim().replace(/[\\/:*?"<>|]+/g, "").replace(/\s+/g, "_");
+    if (!t) t = "scenario";
+    return t.substring(0, 60);
+  }
+
+  function shareGeneratePdf() {
+    return shareLoadPdfLibs().then(function (libs) {
+      var jsPDF = libs.jsPDF;
+      var html2canvas = libs.html2canvas;
+      var which = scenarioActiveSubtabId();
+      var summary = which === "sandbox"
+        ? buildSandboxSummaryText()
+        : buildScenarioSummaryText();
+      var titleEl = document.getElementById("share-scenario-title-input");
+      var commentsEl = document.getElementById("share-scenario-comments-input");
+      var title = titleEl && titleEl.value.trim() ? titleEl.value.trim() : summary.defaultTitle;
+      var comments = commentsEl ? commentsEl.value.trim() : "";
+
+      var doc = new jsPDF({ unit: "pt", format: "letter" });
+      var pageW = doc.internal.pageSize.getWidth();
+      var pageH = doc.internal.pageSize.getHeight();
+      var margin = 40;
+      var maxW = pageW - margin * 2;
+      var y = margin;
+
+      /* Header. */
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(16);
+      doc.text(sharePdfSafeText(title), margin, y);
+      y += 22;
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(10);
+      doc.setTextColor(80);
+      var dt = new Date();
+      var dateStr = dt.toLocaleDateString(undefined, {
+        year: "numeric", month: "short", day: "numeric"
+      }) + " " + dt.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+      doc.text(sharePdfSafeText("Generated " + dateStr +
+        " - Brevard K-8 Engagement Scenario Dashboard"), margin, y);
+      y += 16;
+      doc.setDrawColor(220);
+      doc.line(margin, y, pageW - margin, y);
+      y += 14;
+
+      /* Text-summary section. */
+      doc.setTextColor(20);
+      doc.setFontSize(11);
+      var safeSummary = sharePdfSafeLines(summary.lines);
+      var summaryText = safeSummary.join("\n");
+      var summaryLines = doc.splitTextToSize(summaryText, maxW);
+      var lineH = 13;
+      for (var li = 0; li < summaryLines.length; li++) {
+        if (y + lineH > pageH - margin) {
+          doc.addPage();
+          y = margin;
+        }
+        doc.text(sharePdfSafeText(summaryLines[li]), margin, y);
+        y += lineH;
+      }
+
+      if (comments) {
+        y += 8;
+        if (y + lineH > pageH - margin) { doc.addPage(); y = margin; }
+        doc.setFont("helvetica", "bold");
+        doc.text("Comments", margin, y);
+        y += lineH;
+        doc.setFont("helvetica", "normal");
+        var cLines = doc.splitTextToSize(sharePdfSafeText(comments), maxW);
+        for (var ci = 0; ci < cLines.length; ci++) {
+          if (y + lineH > pageH - margin) { doc.addPage(); y = margin; }
+          doc.text(sharePdfSafeText(cLines[ci]), margin, y);
+          y += lineH;
+        }
+      }
+
+      /* Capture targets per sub-tab. */
+      var captureTargets = [];
+      if (which === "sandbox") {
+        captureTargets.push({
+          el: document.getElementById("sandbox-summary-table-wrap"),
+          label: "Sandbox summary table"
+        });
+        if (typeof map !== "undefined" && map && typeof map.getCanvas === "function") {
+          captureTargets.push({ mapCanvas: true, label: "Map view" });
+        }
+      } else {
+        captureTargets.push({
+          el: document.querySelector(".scenario-enrollment-row"),
+          label: "Merged enrollment over time"
+        });
+        captureTargets.push({
+          el: document.getElementById("scenario-feeder-list"),
+          label: "Contributing schools"
+        });
+        if (typeof map !== "undefined" && map && typeof map.getCanvas === "function") {
+          captureTargets.push({ mapCanvas: true, label: "Map view" });
+        }
+      }
+
+      /* Sequentially capture each target and append to PDF. */
+      var chain = Promise.resolve();
+      captureTargets.forEach(function (t) {
+        chain = chain.then(function () {
+          if (t.mapCanvas) {
+            return captureMapCanvasForPdf();
+          }
+          return shareCaptureElement(t.el, html2canvas);
+        }).then(function (cap) {
+          if (!cap || !cap.dataUrl) return;
+          if (y + 22 > pageH - margin) { doc.addPage(); y = margin; }
+          doc.setFont("helvetica", "bold");
+          doc.setFontSize(11);
+          doc.text(sharePdfSafeText(t.label), margin, y);
+          y += 14;
+          var ratio = cap.width > 0 ? maxW / cap.width : 1;
+          var drawW = maxW;
+          var drawH = cap.height * ratio;
+          var availH = pageH - margin - y;
+          if (drawH > availH) {
+            /* Either fit on this page if mostly fitting, or move to a new
+               page. We prefer the larger image if more than ~half fits. */
+            if (availH < 200) {
+              doc.addPage();
+              y = margin;
+              availH = pageH - margin - y;
+            }
+            if (drawH > availH) {
+              ratio = availH / cap.height;
+              drawH = availH;
+              drawW = cap.width * ratio;
+            }
+          }
+          try {
+            doc.addImage(cap.dataUrl, "PNG", margin, y, drawW, drawH);
+            y += drawH + 14;
+          } catch (eAdd) { /* ignore */ }
+        });
+      });
+
+      return chain.then(function () {
+        var name = shareSanitizeFileName(title) + ".pdf";
+        doc.save(name);
+        return true;
+      });
+    });
+  }
+
+  function shareDialogHandlePdf() {
+    var btn = document.getElementById("share-scenario-pdf-btn");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Building PDF…";
+    }
+    shareStatus("Generating PDF — this can take a few seconds…", null);
+    shareGeneratePdf()
+      .then(function () {
+        shareStatus("PDF downloaded. Attach it to the email after clicking 'Open in Email'.", "success");
+      })
+      .catch(function (err) {
+        shareStatus(
+          "Could not build the PDF (" + (err && err.message ? err.message : "unknown error") +
+          "). You can still send the text-only summary via the email button.",
+          "error"
+        );
+      })
+      .then(function () {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "Download PDF";
+        }
+      });
+  }
+
+  /* -------------------------------------------------------------------------
+   * Wire up button + dialog + URL-hash deep-link reading.
+   * ------------------------------------------------------------------------- */
+
+  (function setupShareDialogBindings() {
+    var openBtn = document.getElementById("scenario-save-share-btn");
+    if (openBtn) {
+      openBtn.addEventListener("click", function () {
+        shareDialogOpen();
+      });
+    }
+    var closeBtn = document.getElementById("share-scenario-close-btn");
+    if (closeBtn) closeBtn.addEventListener("click", shareDialogClose);
+    var cancelBtn = document.getElementById("share-scenario-cancel-btn");
+    if (cancelBtn) cancelBtn.addEventListener("click", shareDialogClose);
+    var overlay = document.getElementById("share-scenario-overlay");
+    if (overlay) {
+      overlay.addEventListener("click", function (e) {
+        if (e.target === overlay) shareDialogClose();
+      });
+    }
+    var sendBtn = document.getElementById("share-scenario-send-btn");
+    if (sendBtn) sendBtn.addEventListener("click", shareDialogHandleSend);
+    var pdfBtn = document.getElementById("share-scenario-pdf-btn");
+    if (pdfBtn) pdfBtn.addEventListener("click", shareDialogHandlePdf);
+    /* Live preview updates as the user types. */
+    ["share-scenario-title-input",
+     "share-scenario-comments-input",
+     "share-scenario-district-input"].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener("input", shareDialogRefreshPreview);
+      el.addEventListener("change", shareDialogRefreshPreview);
+    });
+  })();
+
+  /* Try to apply any `#share=...` payload from the URL once the dashboard
+     view is visible. The check is deferred so that the data fetches in the
+     main Promise.all have a chance to populate MASTER_BY_MSID and the
+     dropdown options. We also re-check on hashchange, in case a recipient
+     opens a link after the page is already loaded. */
+  function tryApplyShareStateFromUrl() {
+    var hash = window.location.hash || "";
+    if (!hash) return false;
+    var m = hash.match(new RegExp("(?:^#|&)" + SHARE_HASH_KEY + "=([^&]+)"));
+    if (!m) return false;
+    var payload = shareDecodeB64Url(m[1]);
+    if (!payload) return false;
+    /* Best-effort: only proceed once the school dropdown is populated. */
+    var sel = document.getElementById("scenario-school-select");
+    var schoolOptionsReady = sel && sel.options && sel.options.length > 1;
+    if (!schoolOptionsReady && (!payload.bs || !payload.bs.length)) {
+      /* Sandbox-only payload can apply without master CSV; scenario needs it. */
+      if (payload.k === "s") return false;
+    }
+    /* Navigate to the Scenario Planning top-tab if not already there. */
+    var topTab = document.querySelector('.page-journey__btn[data-page="scenario"]') ||
+      document.getElementById("page-tab-scenario");
+    var pageScenario = document.getElementById("page-scenario");
+    if (topTab && typeof topTab.click === "function" && (!pageScenario || pageScenario.hidden)) {
+      try { topTab.click(); } catch (eT) { /* ignore */ }
+    }
+    if (payload.k === "b") return applySandboxSharePayload(payload);
+    if (payload.k === "s") return applyScenarioSharePayload(payload);
+    return false;
+  }
+
+  function scheduleApplyShareStateFromUrl() {
+    /* Poll for ~60s after page load to give the password gate, welcome
+       tutorial, and Promise.all data fetches time to populate the school
+       dropdown. After that we stop trying — a manual hashchange will still
+       trigger another attempt. */
+    var attempts = 0;
+    var maxAttempts = 240; /* 240 * 250ms = 60s */
+    function tick() {
+      attempts++;
+      if (tryApplyShareStateFromUrl()) return;
+      if (attempts >= maxAttempts) return;
+      setTimeout(tick, 250);
+    }
+    setTimeout(tick, 600);
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", scheduleApplyShareStateFromUrl);
+  } else {
+    scheduleApplyShareStateFromUrl();
+  }
+  window.addEventListener("hashchange", tryApplyShareStateFromUrl);
+
 })();

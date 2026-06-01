@@ -269,32 +269,15 @@
                   <button
                     type="button"
                     role="tab"
-                    id="page-tab-sandbox"
-                    class="page-journey__btn"
-                    data-page="sandbox"
-                    data-step="3"
-                    aria-selected="false"
-                    aria-controls="page-sandbox"
-                    title="Boundary Sandbox"
-                  >
-                    <span class="page-journey__num" aria-hidden="true">3</span>
-                    <span class="page-journey__label">Boundary Sandbox</span>
-                  </button>
-                </li>
-                <li class="page-journey__connector" aria-hidden="true"></li>
-                <li class="page-journey__item">
-                  <button
-                    type="button"
-                    role="tab"
                     id="page-tab-feedback"
                     class="page-journey__btn"
                     data-page="feedback"
-                    data-step="4"
+                    data-step="3"
                     aria-selected="false"
                     aria-controls="page-feedback"
                     title="Share your Feedback"
                   >
-                    <span class="page-journey__num" aria-hidden="true">4</span>
+                    <span class="page-journey__num" aria-hidden="true">3</span>
                     <span class="page-journey__label">Share your Feedback</span>
                   </button>
                 </li>
@@ -584,34 +567,95 @@
           aria-labelledby="sidebar-brand-main sidebar-view-title"
           hidden
         >
+          <div class="scenario-subtab-row">
+            <div class="scenario-subtab-toggle" role="tablist" aria-label="Scenario Planning mode">
+              <button
+                type="button"
+                role="tab"
+                id="scenario-subtab-tab-scenario"
+                class="scenario-subtab-btn is-active"
+                data-subtab="scenario"
+                aria-selected="true"
+                aria-controls="scenario-subpanel-scenario"
+              >
+                Enrollment Planning
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="scenario-subtab-tab-sandbox"
+                class="scenario-subtab-btn"
+                data-subtab="sandbox"
+                aria-selected="false"
+                aria-controls="scenario-subpanel-sandbox"
+              >
+                Boundary Sandbox
+              </button>
+            </div>
+            <button
+              type="button"
+              id="scenario-view-tutorial-btn"
+              class="scenario-view-tutorial-btn"
+              title="Open a video tutorial for this page (coming soon)"
+              aria-label="View video tutorial for this page (placeholder)"
+            >
+              View Video Tutorial for this Page
+            </button>
+            <button
+              type="button"
+              id="scenario-save-share-btn"
+              class="scenario-save-share-btn"
+              title="Save a summary of the active scenario and share it by email"
+            >
+              Save and Share Scenario
+            </button>
+            <button
+              type="button"
+              id="scenario-subtab-reset-btn"
+              class="scenario-subtab-reset-btn"
+              title="Reset the active sub-tab to its starting state"
+            >
+              Reset scenario
+            </button>
+          </div>
+
+          <div
+            id="scenario-subpanel-scenario"
+            class="scenario-subpanel scenario-subpanel--scenario"
+            role="tabpanel"
+            aria-labelledby="scenario-subtab-tab-scenario"
+          >
           <section
             class="panel-howto"
-            aria-label="Scenario Planning instructions"
+            aria-label="Enrollment Planning instructions"
           >
             <h2 class="panel-howto__title">How to use</h2>
             <ul class="panel-howto__list">
               <li>
-                Model what happens if a middle or Jr/Sr school absorbed its feeder
-                elementaries as a single K–8 building.
+                Pick a <strong>base receiving school</strong> from the dropdown to load its
+                profile and the ten closest schools that could be consolidated with it.
               </li>
               <li>
-                Pick a target school from the dropdown to load merged enrollment,
-                demographics, and the feeder elementaries that flow into it.
+                Check additional schools to combine them with the base, and turn on or off
+                specific grade levels at each non-base school. Grade levels served by the
+                base school are always included for the base school.
               </li>
               <li>
-                Check <strong>Complete merger</strong> to roll up 100% of each feeder’s
-                enrollment; leave it off to use each feeder’s historical advancement
-                share instead.
+                Turn on <strong>Limit to existing feeder chains</strong> to show only
+                schools that today send students to the base school (or get students
+                from it). With this on, you can also turn on <strong>Complete merger</strong>
+                to count 100% of each feeder school's students at the base, instead of
+                only the share that normally moves up to the base today.
               </li>
               <li>
-                Compare how much enrollment (and utilization) each feeder elementary
-                would retain under the scenario.
+                The combined school's utilization is calculated against the
+                <strong>factored capacity of the base receiving school</strong>.
               </li>
             </ul>
           </section>
 
           <div class="dashboard-controls">
-            <label class="visually-hidden" for="scenario-school-select">Select a middle or Jr/Sr school</label>
+            <label class="visually-hidden" for="scenario-school-select">Select a base receiving school</label>
             <div class="school-select-wrap">
               <select id="scenario-school-select" class="school-select" disabled>
                 <option value="">Loading</option>
@@ -641,17 +685,31 @@
             </p>
           </div>
 
-          <div class="scenario-merger-control">
-            <label class="scenario-merger-label" for="scenario-complete-merger">
-              <input type="checkbox" id="scenario-complete-merger" />
-              Complete merger (100% of each selected elementary’s enrollment)
-            </label>
-            <button
-              type="button"
-              class="info-tip"
-              title="When checked, the scenario assumes 100% of students from every selected feeder elementary would move to the K-8 school. Unchecked uses each feeder's historical share of students who advance from elementary to this school."
-              aria-label="More info: Complete merger"
-            >?</button>
+          <div class="scenario-toggle-row" id="scenario-toggle-row">
+            <div class="scenario-feeder-chain-row">
+              <label class="scenario-feeder-chain-label" for="scenario-feeder-chain-only">
+                <input type="checkbox" id="scenario-feeder-chain-only" />
+                Limit consolidation to existing feeder chains
+              </label>
+              <button
+                type="button"
+                class="info-tip"
+                title="When ON, the candidate-schools list is restricted to schools that share an existing feeder relationship with the base school. The 'Complete merger' option becomes available because the historical advancement share is well-defined in this mode."
+                aria-label="More info: Limit consolidation to existing feeder chains"
+              >?</button>
+            </div>
+            <div class="scenario-merger-control" id="scenario-merger-control" hidden>
+              <label class="scenario-merger-label" for="scenario-complete-merger">
+                <input type="checkbox" id="scenario-complete-merger" />
+                Complete merger (100% of each contributing school’s enrollment)
+              </label>
+              <button
+                type="button"
+                class="info-tip"
+                title="When checked, the scenario assumes 100% of students from every contributing school would move to the combined school. Unchecked uses each contributing school's historical advancement share into the base. Only available when 'Limit consolidation to existing feeder chains' is on."
+                aria-label="More info: Complete merger"
+              >?</button>
+            </div>
           </div>
 
           <div id="scenario-data-alerts" class="scenario-data-alerts" hidden aria-live="polite"></div>
@@ -661,29 +719,48 @@
               <span id="scenario-enrollment-chart-heading">Merged enrollment over time (2025-26 onward)</span><button
                 type="button"
                 class="info-tip"
-                title="Projected enrollment for the combined K-8 school, starting in 2025-26. Adds the selected middle or Jr/Sr school's existing students to the elementary students from the feeder schools below."
+                title="Projected enrollment for the combined school, starting in 2025-26. Adds the selected base school's existing students to the contributing schools' enrollments (subject to grade toggles and complete-merger settings)."
                 aria-label="More info: Merged enrollment over time"
               >?</button>
             </h2>
-            <div id="scenario-enrollment-chart" class="enrollment-chart" aria-live="polite">
-              <p class="enrollment-chart-empty">Select a school to view merged enrollment trends.</p>
+            <div class="scenario-enrollment-row">
+              <div id="scenario-enrollment-chart" class="enrollment-chart" aria-live="polite">
+                <p class="enrollment-chart-empty">Select a school to view merged enrollment trends.</p>
+              </div>
+              <aside
+                class="scenario-grade-summary"
+                aria-labelledby="scenario-grade-summary-heading"
+              >
+                <h3 class="scenario-grade-summary-heading" id="scenario-grade-summary-heading">
+                  <span id="scenario-grade-summary-year">2025-26</span>
+                  Enrollment by Grade<button
+                    type="button"
+                    class="info-tip"
+                    title="Estimated enrollment by grade for the combined school in the highlighted school year. Distributes each contributing school's enrollment across its served grades (using student residence data where available, otherwise evenly), then applies the scenario's grade toggles and merger settings. Hover or click a bar in the chart to view a different year."
+                    aria-label="More info: enrollment by grade"
+                  >?</button>
+                </h3>
+                <div id="scenario-grade-summary-table-wrap" class="scenario-grade-summary-table-wrap" aria-live="polite">
+                  <p class="scenario-grade-summary-empty">Select a school to view enrollment by grade.</p>
+                </div>
+              </aside>
             </div>
           </section>
 
           <fieldset
             class="scenario-feeder-fieldset"
-            aria-label="Feeder schools and remaining enrollment"
+            aria-label="Contributing schools and remaining enrollment"
           >
             <legend class="visually-hidden">
-              Feeder schools; remaining elementary enrollment and utilization change where applicable
+              Contributing schools; remaining enrollment and utilization change where applicable
             </legend>
             <div class="scenario-feeder-heading-row">
               <span class="scenario-feeder-heading-main">
-                Feeder Schools<button
+                <span id="scenario-feeder-heading-label">Closest Eligible Schools</span><button
                   type="button"
                   class="info-tip"
-                  title="The elementary schools whose students would feed into the selected middle or Jr/Sr school under this scenario. Use the checkboxes to include or exclude each one."
-                  aria-label="More info: Feeder Schools"
+                  title="By default, up to 10 closest schools whose grade bands can adjacently combine with the base school: ES↔ES/MS/Jr-Sr; MS↔any; HS↔HS/MS/Jr-Sr; Jr/Sr↔any. When 'Limit to existing feeder chains' is on, the list is restricted to schools that share a feeder relationship with the base. Toggle the checkbox to include/exclude a school, and toggle grade-level chips per school to control which grades attend the combined school."
+                  aria-label="More info: Contributing schools"
                 >?</button>
               </span>
               <div class="scenario-feeder-heading-metrics">
@@ -702,19 +779,19 @@
                 <span
                   class="scenario-feeder-remaining-heading"
                   id="scenario-feeder-remaining-heading"
-                  title="Count of students remaining at their original feeder elementary school under this consolidation scenario."
+                  title="Count of students remaining at their original feeder school under this consolidation scenario."
                 >
-                  Remaining ES Enrollment<button
+                  Remaining Feeder School Enrollment<button
                     type="button"
                     class="info-tip"
-                    title="How many students would still attend each feeder elementary school after some or all of its students move to the K-8 school under this scenario."
-                    aria-label="More info: Remaining ES Enrollment"
+                    title="How many students would still attend each feeder school after some or all of its students move to the combined school under this scenario."
+                    aria-label="More info: Remaining feeder school enrollment"
                   >?</button>
                 </span>
                 <span
                   class="scenario-feeder-util-heading"
                   id="scenario-feeder-util-heading"
-                  title="2025-26 utilization from school_master.csv, and the utilization if Remaining ES Enrollment were the only enrollment on that school’s factored capacity."
+                  title="2025-26 utilization for the school, and the utilization if Remaining Feeder School Enrollment were the only enrollment against that school’s factored capacity."
                 >
                   Change in Utilization<button
                     type="button"
@@ -764,48 +841,49 @@
               </div>
             </div>
           </section>
-        </div>
+          </div>
 
-        <div
-          id="page-sandbox"
-          class="sidebar-page-panel sidebar-page-panel--sandbox"
-          role="tabpanel"
-          aria-labelledby="sidebar-brand-main sidebar-view-title"
-          hidden
-        >
+          <div
+            id="scenario-subpanel-sandbox"
+            class="scenario-subpanel scenario-subpanel--sandbox sidebar-page-panel--sandbox"
+            role="tabpanel"
+            aria-labelledby="scenario-subtab-tab-sandbox"
+            hidden
+          >
           <section
             class="panel-howto"
             aria-label="Boundary sandbox instructions"
           >
             <h2 class="panel-howto__title">How to use</h2>
             <ol class="panel-howto__list">
-              <li>Optionally choose a <strong>base school</strong> to load all student residences zoned to that assignment, or leave it blank to start from the map only.</li>
               <li>
-                Choose a selection tool (lasso or paintbrush) and mode (select or erase). A single click on a hex
-                (without dragging) always toggles that hex on or off, no matter which mode is on. If a hex is not
-                selectable, it is because no students live there.
+                Add up to <strong>5 boundaries</strong>. Each boundary gets its own
+                color and name; pick a row to make it the <strong>active boundary</strong>
+                so that lasso/paintbrush/click operate on it.
               </li>
               <li>
-                Summaries on the left update automatically as you add or remove hexes on the map. Use
-                <strong>Clear selection</strong> to remove all selected hexes at once.
+                Optionally pick a <strong>base school</strong> per boundary to pre-fill
+                that boundary with all student residences zoned to that school. Hexes
+                already used by another boundary are skipped only when the two boundaries
+                share an enabled grade on that hex (e.g., a K–6 ES and a 7–8 MS can
+                share the same hex).
+              </li>
+              <li>
+                Choose a selection tool (lasso or paintbrush) and mode (select or erase).
+                A single click on a hex (without dragging) always toggles that hex on or
+                off in the active boundary, no matter which mode is on. The hex grid is
+                contiguous — you can select hexes even where no students live; those
+                hexes count toward your boundary shape but add zero students to the stats.
+              </li>
+              <li>
+                Stats for the active boundary appear in the sidebar. The
+                <strong>summary table</strong> at the bottom compares grade-level
+                enrollment, capacity, and utilization across all boundaries.
               </li>
             </ol>
           </section>
 
           <div class="sandbox-controls">
-            <label class="visually-hidden" for="sandbox-base-school">Base school (optional)</label>
-            <div class="school-select-wrap">
-              <select
-                id="sandbox-base-school"
-                class="school-select sandbox-base-school"
-                disabled
-              >
-                <option value="">Loading</option>
-              </select>
-            </div>
-            <p class="sandbox-hint" id="sandbox-base-hint">
-              Optional: choose a base school to load all zoned student residences. You can add or remove hexes using the tools below.
-            </p>
             <fieldset class="sandbox-hex-tool-fieldset" aria-label="Map selection tools">
               <legend class="sandbox-hex-tool-legend">Map selection tools</legend>
               <div class="sandbox-hex-tool-bar">
@@ -869,9 +947,9 @@
                     type="button"
                     class="sandbox-clear-btn"
                     id="sandbox-clear-btn"
-                    title="Remove all selected student-residence hexes from this sandbox (Clear selection)"
+                    title="Remove all selected hexes from the active boundary"
                   >
-                    Clear selection
+                    Clear active boundary
                   </button>
                 </div>
               </div>
@@ -880,6 +958,23 @@
               No hexes selected — use the map
             </p>
           </div>
+
+          <section class="sandbox-boundaries-panel" aria-labelledby="sandbox-boundaries-heading">
+            <h2 class="sandbox-boundaries-heading" id="sandbox-boundaries-heading">
+              Boundaries<button
+                type="button"
+                class="info-tip"
+                title="Add up to 5 boundaries. Click a row to make it the active boundary for drawing. Each boundary's color is fixed; you can rename it and optionally pick a base school to pre-fill its hexes. Two boundaries can share the same hex when their enabled grade ranges do not overlap (e.g., a K-6 ES and a 7-8 MS)."
+                aria-label="More info: Boundaries"
+              >?</button>
+              <span class="sandbox-boundaries-count" id="sandbox-boundaries-count" aria-live="polite"></span>
+            </h2>
+            <ul id="sandbox-boundaries-list" class="sandbox-boundaries-list" aria-label="Boundary list"></ul>
+            <button type="button" id="sandbox-add-boundary-btn" class="sandbox-add-boundary-btn">
+              + Add boundary
+            </button>
+            <p class="sandbox-hint" id="sandbox-overlap-notice" aria-live="polite" hidden></p>
+          </section>
 
           <section
             class="kpi-section sandbox-stats-section"
@@ -980,6 +1075,21 @@
               </div>
             </div>
           </section>
+
+          <section class="sandbox-summary-section" aria-labelledby="sandbox-summary-heading">
+            <h2 class="enrollment-chart-heading" id="sandbox-summary-heading">
+              Summary across all boundaries<button
+                type="button"
+                class="info-tip"
+                title="Compares grade-level enrollment, factored capacity, and utilization across every boundary. Factored capacity comes from the base school assigned to each boundary (blank if none). Utilization is total enrollment in the boundary ÷ that capacity."
+                aria-label="More info: Summary across all boundaries"
+              >?</button>
+            </h2>
+            <div id="sandbox-summary-table-wrap" class="sandbox-summary-table-wrap" aria-live="polite">
+              <p class="sandbox-placeholder">No boundaries yet. Add a boundary above and start drawing on the map.</p>
+            </div>
+          </section>
+          </div>
         </div>
 
         <div
@@ -1507,7 +1617,7 @@
               </section>
               <section class="layer-section" aria-labelledby="heading-student-hex">
                 <h2 class="layer-section-title" id="heading-student-hex">
-                  Student Residence Density<button
+                  <span id="student-hex-heading-text">Student Residence Density</span><button
                     type="button"
                     class="info-tip"
                     title="Where students live across the district. Darker areas have more students living there. Each small hexagon represents a neighborhood-sized area; counts are grouped this way to protect student privacy."
@@ -1524,11 +1634,11 @@
                   >
                     <label class="student-hex-tooltip-label" for="toggle-student-hex-attending">
                       <input type="checkbox" id="toggle-student-hex-attending" checked />
-                      <span>Attending selected school</span>
+                      <span id="student-hex-attending-label">Attending selected school</span>
                     </label>
                     <label class="student-hex-tooltip-label" for="toggle-student-hex-zoned">
                       <input type="checkbox" id="toggle-student-hex-zoned" />
-                      <span>Zoned to selected school</span>
+                      <span id="student-hex-zoned-label">Zoned to selected school</span>
                     </label>
                   </div>
                   <div
@@ -1629,7 +1739,7 @@
           aria-label="Residence density color scale"
         >
           <div class="map-density-legend__row" id="map-density-legend-student" hidden>
-            <div class="map-density-legend__title">Student residences</div>
+            <div class="map-density-legend__title" id="map-density-legend-student-title">Student Residence Density</div>
             <div
               class="map-density-legend__bar map-density-legend__bar--student"
               role="img"
@@ -1777,5 +1887,137 @@
         }
       })();
     </script>
+
+    <!--
+      Save-and-share modal dialog. Lives at body level so it can overlay any
+      sub-tab. Opened/closed by app.js via the #scenario-save-share-btn click
+      handler. The modal supports both Scenario Planning and Boundary Sandbox
+      sub-tabs; the heading and preview content are populated dynamically.
+    -->
+    <div
+      id="share-scenario-overlay"
+      class="share-scenario-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="share-scenario-title"
+      hidden
+    >
+      <div class="share-scenario-card" role="document">
+        <header class="share-scenario-card-head">
+          <h2 class="share-scenario-card-title" id="share-scenario-title">
+            Save and Share Scenario
+          </h2>
+          <button
+            type="button"
+            class="share-scenario-close-btn"
+            id="share-scenario-close-btn"
+            aria-label="Close share dialog"
+          >
+            &times;
+          </button>
+        </header>
+
+        <div class="share-scenario-card-body">
+          <p class="share-scenario-helper" id="share-scenario-helper">
+            Email a summary of your current scenario. Your default email
+            client will open with the message pre-filled — you click Send.
+          </p>
+
+          <label class="share-scenario-field">
+            <span class="share-scenario-field-label">Scenario title</span>
+            <input
+              type="text"
+              id="share-scenario-title-input"
+              class="share-scenario-input"
+              maxlength="120"
+              placeholder="e.g., Mims ES + Apollo ES consolidation"
+              autocomplete="off"
+            />
+          </label>
+
+          <label class="share-scenario-field">
+            <span class="share-scenario-field-label">Recipient email</span>
+            <input
+              type="email"
+              id="share-scenario-recipient-input"
+              class="share-scenario-input"
+              placeholder="your.name@example.com"
+              autocomplete="email"
+            />
+            <span class="share-scenario-field-hint">
+              Leave blank if you only want to send a copy to the district.
+            </span>
+          </label>
+
+          <label class="share-scenario-field share-scenario-field--checkbox">
+            <input
+              type="checkbox"
+              id="share-scenario-district-input"
+              class="share-scenario-checkbox-input"
+            />
+            <span>
+              Also share with district planning
+              <span
+                class="share-scenario-district-email"
+                id="share-scenario-district-email"
+              ></span>
+            </span>
+          </label>
+
+          <label class="share-scenario-field">
+            <span class="share-scenario-field-label">Additional comments</span>
+            <textarea
+              id="share-scenario-comments-input"
+              class="share-scenario-textarea"
+              rows="4"
+              maxlength="1500"
+              placeholder="Anything you want the recipient to know about this scenario."
+            ></textarea>
+          </label>
+
+          <details class="share-scenario-preview" id="share-scenario-preview">
+            <summary>Preview email body</summary>
+            <pre
+              class="share-scenario-preview-pre"
+              id="share-scenario-preview-pre"
+            ></pre>
+          </details>
+
+          <p
+            class="share-scenario-status"
+            id="share-scenario-status"
+            role="status"
+            aria-live="polite"
+          ></p>
+        </div>
+
+        <footer class="share-scenario-card-foot">
+          <button
+            type="button"
+            class="share-scenario-secondary-btn"
+            id="share-scenario-pdf-btn"
+            title="Download a PDF summary of this scenario to attach to your email"
+          >
+            Download PDF
+          </button>
+          <span class="share-scenario-foot-spacer"></span>
+          <button
+            type="button"
+            class="share-scenario-cancel-btn"
+            id="share-scenario-cancel-btn"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            class="share-scenario-primary-btn"
+            id="share-scenario-send-btn"
+            title="Open your email client with the summary pre-filled"
+          >
+            Open in Email
+          </button>
+        </footer>
+      </div>
+    </div>
   </body>
 </html>

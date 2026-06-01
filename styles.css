@@ -2146,6 +2146,16 @@ button.sandbox-school-expand:hover {
   cursor: pointer;
 }
 
+.scenario-merger-control.is-disabled .scenario-merger-label,
+.scenario-merger-control.is-disabled .scenario-merger-label input {
+  cursor: not-allowed;
+  color: #9ca3af;
+}
+
+.scenario-merger-control.is-disabled .scenario-merger-label input {
+  opacity: 0.6;
+}
+
 .scenario-data-alerts {
   padding: 10px 12px;
   font-size: 0.78rem;
@@ -2225,16 +2235,108 @@ button.sandbox-school-expand:hover {
   margin: 0;
   padding: 0 6px;
   list-style: none;
+  /* Flex column lets us visually reorder the base school to the top and the
+     "add another school" search row to the bottom via the `order` property,
+     without changing DOM order (which other index-keyed UI code relies on). */
+  display: flex;
+  flex-direction: column;
+}
+
+.scenario-feeder-item--base {
+  order: -1;
+}
+
+.scenario-feeder-item--add {
+  order: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 8px 6px 8px;
+  margin-top: 6px;
+  border-top: 1px dashed #cbd5e1;
+}
+
+.scenario-feeder-add-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.scenario-feeder-add-prefix {
+  font-size: 0.78rem;
+  color: #374151;
+  font-weight: 500;
+}
+
+.scenario-feeder-add-input {
+  flex: 1 1 220px;
+  min-width: 200px;
+  padding: 4px 8px;
+  font-size: 0.82rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #111827;
+}
+
+.scenario-feeder-add-input:focus {
+  outline: 2px solid #93c5fd;
+  outline-offset: 1px;
+  border-color: #93c5fd;
+}
+
+.scenario-feeder-add-btn {
+  padding: 4px 12px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  border: 1px solid #93c5fd;
+  border-radius: 6px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  cursor: pointer;
+}
+
+.scenario-feeder-add-btn:hover:not(:disabled) {
+  background: #dbeafe;
+}
+
+.scenario-feeder-add-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.scenario-feeder-add-msg {
+  font-size: 0.72rem;
+  color: #b91c1c;
+  margin: 0;
 }
 
 .scenario-feeder-item {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "label metrics"
+    "chips chips";
   align-items: baseline;
-  gap: 8px 12px;
+  column-gap: 12px;
+  row-gap: 4px;
   padding: 8px 0;
   border-bottom: 1px solid #e5e7eb;
   font-size: 0.84rem;
+}
+
+.scenario-feeder-item > .scenario-feeder-label {
+  grid-area: label;
+}
+
+.scenario-feeder-item > .scenario-feeder-item-metrics {
+  grid-area: metrics;
+}
+
+.scenario-feeder-item > .scenario-feeder-grade-chips {
+  grid-area: chips;
+  justify-self: start;
 }
 
 .scenario-feeder-item:last-child {
@@ -4092,4 +4194,1066 @@ button.sandbox-school-expand:hover {
   letter-spacing: 0.04em;
   color: #6b7280;
   margin: 0 0 4px;
+}
+
+/* ---------------------------------------------------------------------------
+   Consolidated Scenario Planning tab: sub-tab pill, scenario grade matrix,
+   boundary sandbox multi-boundary controls, summary table.
+   --------------------------------------------------------------------------- */
+
+.scenario-subtab-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0 0 4px;
+}
+
+.scenario-subtab-toggle {
+  display: inline-flex;
+  align-self: center;
+  margin: 0 auto 0 0;
+  padding: 4px;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  gap: 0;
+}
+
+.scenario-subtab-reset-btn {
+  appearance: none;
+  align-self: center;
+  margin: 0;
+  padding: 6px 12px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #475569;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.scenario-subtab-reset-btn:hover {
+  background: #f1f5f9;
+  color: #1e293b;
+  border-color: #94a3b8;
+}
+
+.scenario-subtab-reset-btn:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.scenario-save-share-btn {
+  appearance: none;
+  align-self: center;
+  margin: 0;
+  padding: 6px 14px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #ffffff;
+  background: #2563eb;
+  border: 1px solid #1d4ed8;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease,
+    box-shadow 0.15s ease, opacity 0.15s ease;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* "View Tutorial for this Page" — secondary-styled placeholder button.
+   Same layout/size as the share button so they read as a button group.
+   Wired up later when the tutorial flow ships. */
+.scenario-view-tutorial-btn {
+  appearance: none;
+  align-self: center;
+  margin: 0;
+  padding: 6px 14px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #1d4ed8;
+  background: #ffffff;
+  border: 1px solid #93c5fd;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease,
+    color 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.scenario-view-tutorial-btn:hover {
+  background: #eff6ff;
+  border-color: #2563eb;
+  color: #1e3a8a;
+}
+
+.scenario-view-tutorial-btn:focus-visible {
+  outline: 2px solid #1d4ed8;
+  outline-offset: 2px;
+}
+
+.scenario-view-tutorial-btn[disabled],
+.scenario-view-tutorial-btn.is-disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.scenario-save-share-btn:hover {
+  background: #1d4ed8;
+  border-color: #1e40af;
+}
+
+.scenario-save-share-btn:focus-visible {
+  outline: 2px solid #1d4ed8;
+  outline-offset: 2px;
+}
+
+.scenario-save-share-btn[disabled],
+.scenario-save-share-btn.is-disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* ---------------------------------------------------------------------------
+   Save and Share modal dialog.
+   --------------------------------------------------------------------------- */
+
+.share-scenario-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  z-index: 10000;
+  animation: shareScenarioFadeIn 0.18s ease-out both;
+}
+
+.share-scenario-overlay[hidden] {
+  display: none;
+}
+
+@keyframes shareScenarioFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.share-scenario-card {
+  background: #ffffff;
+  border-radius: 12px;
+  box-shadow: 0 24px 60px -20px rgba(15, 23, 42, 0.4),
+    0 8px 24px -12px rgba(15, 23, 42, 0.25);
+  width: 100%;
+  max-width: 560px;
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: shareScenarioCardIn 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes shareScenarioCardIn {
+  from { transform: translateY(8px) scale(0.985); opacity: 0; }
+  to { transform: translateY(0) scale(1); opacity: 1; }
+}
+
+.share-scenario-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+.share-scenario-card-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #0f172a;
+  letter-spacing: 0.01em;
+}
+
+.share-scenario-close-btn {
+  appearance: none;
+  background: transparent;
+  border: none;
+  color: #475569;
+  font-size: 1.4rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 6px;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.share-scenario-close-btn:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.share-scenario-close-btn:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.share-scenario-card-body {
+  padding: 16px 20px 8px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.share-scenario-helper {
+  margin: 0;
+  font-size: 0.82rem;
+  color: #475569;
+  line-height: 1.45;
+}
+
+.share-scenario-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.share-scenario-field-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #0f172a;
+  letter-spacing: 0.01em;
+}
+
+.share-scenario-field-hint {
+  font-size: 0.72rem;
+  color: #64748b;
+  font-weight: 400;
+}
+
+.share-scenario-input,
+.share-scenario-textarea {
+  appearance: none;
+  width: 100%;
+  padding: 7px 10px;
+  font: inherit;
+  font-size: 0.86rem;
+  color: #0f172a;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  box-sizing: border-box;
+}
+
+.share-scenario-input:focus,
+.share-scenario-textarea:focus {
+  outline: none;
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18);
+}
+
+.share-scenario-textarea {
+  font-family: inherit;
+  resize: vertical;
+  min-height: 76px;
+}
+
+.share-scenario-field--checkbox {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 0;
+}
+
+.share-scenario-checkbox-input {
+  margin-top: 3px;
+  flex: 0 0 auto;
+}
+
+.share-scenario-field--checkbox > span {
+  font-size: 0.84rem;
+  color: #0f172a;
+  line-height: 1.4;
+}
+
+.share-scenario-district-email {
+  display: block;
+  font-size: 0.74rem;
+  color: #64748b;
+  font-weight: 500;
+  margin-top: 2px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.share-scenario-preview {
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background: #f8fafc;
+  font-size: 0.78rem;
+  color: #334155;
+  padding: 0;
+  overflow: hidden;
+}
+
+.share-scenario-preview > summary {
+  cursor: pointer;
+  padding: 7px 10px;
+  font-weight: 600;
+  color: #1e293b;
+  font-size: 0.78rem;
+  list-style: none;
+}
+
+.share-scenario-preview > summary::-webkit-details-marker {
+  display: none;
+}
+
+.share-scenario-preview > summary::before {
+  content: "▸ ";
+  color: #64748b;
+  display: inline-block;
+  margin-right: 4px;
+  transition: transform 0.15s ease;
+}
+
+.share-scenario-preview[open] > summary::before {
+  content: "▾ ";
+}
+
+.share-scenario-preview-pre {
+  margin: 0;
+  padding: 10px 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.74rem;
+  color: #1e293b;
+  background: #ffffff;
+  border-top: 1px solid #e2e8f0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.share-scenario-status {
+  margin: 0;
+  min-height: 1.2em;
+  font-size: 0.78rem;
+  color: #475569;
+}
+
+.share-scenario-status.is-error {
+  color: #b91c1c;
+  font-weight: 600;
+}
+
+.share-scenario-status.is-success {
+  color: #047857;
+  font-weight: 600;
+}
+
+.share-scenario-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 20px 16px;
+  border-top: 1px solid #e2e8f0;
+  background: #ffffff;
+}
+
+.share-scenario-foot-spacer {
+  flex: 1 1 auto;
+}
+
+.share-scenario-primary-btn,
+.share-scenario-secondary-btn,
+.share-scenario-cancel-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  padding: 7px 14px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease,
+    opacity 0.15s ease;
+}
+
+.share-scenario-primary-btn {
+  background: #2563eb;
+  color: #ffffff;
+  border-color: #1d4ed8;
+}
+
+.share-scenario-primary-btn:hover:not([disabled]) {
+  background: #1d4ed8;
+  border-color: #1e40af;
+}
+
+.share-scenario-primary-btn:focus-visible {
+  outline: 2px solid #1d4ed8;
+  outline-offset: 2px;
+}
+
+.share-scenario-primary-btn[disabled] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.share-scenario-secondary-btn {
+  background: #ffffff;
+  color: #1e293b;
+  border-color: #cbd5e1;
+}
+
+.share-scenario-secondary-btn:hover:not([disabled]) {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+}
+
+.share-scenario-secondary-btn:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.share-scenario-secondary-btn[disabled] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.share-scenario-cancel-btn {
+  background: transparent;
+  color: #475569;
+  border-color: transparent;
+}
+
+.share-scenario-cancel-btn:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.share-scenario-cancel-btn:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+@media (max-width: 520px) {
+  .share-scenario-card-foot {
+    flex-wrap: wrap;
+  }
+  .share-scenario-foot-spacer {
+    flex-basis: 100%;
+    order: 0;
+  }
+}
+
+.scenario-subtab-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: #475569;
+  font-size: 0.84rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  padding: 7px 16px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.scenario-subtab-btn:hover:not(.is-active) {
+  color: #1e293b;
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.scenario-subtab-btn.is-active {
+  color: #0f172a;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), 0 1px 4px rgba(15, 23, 42, 0.06);
+}
+
+.scenario-subtab-btn:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.scenario-subpanel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.scenario-subpanel[hidden] {
+  display: none;
+}
+
+.scenario-reset-btn {
+  align-self: flex-start;
+  margin: 6px 0 0;
+  padding: 6px 12px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #475569;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.scenario-reset-btn:hover {
+  background: #f1f5f9;
+  color: #1e293b;
+  border-color: #94a3b8;
+}
+
+.scenario-toggle-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.scenario-toggle-row .scenario-feeder-chain-row,
+.scenario-toggle-row .scenario-merger-control {
+  margin-top: 0;
+  flex: 1 1 240px;
+}
+
+/* Match the visual treatment of `.scenario-merger-control` exactly so the two
+   sibling toggles look the same when placed side-by-side in `.scenario-toggle-row`. */
+.scenario-feeder-chain-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 12px;
+  background: #f3f4f6;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+}
+
+.scenario-feeder-chain-row > .info-tip {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.scenario-feeder-chain-label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex: 1 1 auto;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: #374151;
+  cursor: pointer;
+}
+
+.scenario-feeder-chain-label input[type="checkbox"] {
+  margin-top: 0.2em;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+/* Per-school grade chips embedded in the contributing-schools list.
+   The left padding aligns the first chip vertically with the school name above
+   (which starts after the color swatch + checkbox column in the label). */
+.scenario-feeder-grade-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 0;
+  padding-left: 44px;
+}
+
+.scenario-feeder-grade-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  font-family: "Franklin Gothic Book", "Franklin Gothic", "Libre Franklin",
+    "Arial Narrow", sans-serif;
+  font-size: 0.74rem;
+  font-weight: 500;
+  color: #475569;
+  background: #eef2ff;
+  border: 1px solid #c7d2fe;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.scenario-feeder-grade-chip input[type="checkbox"] {
+  width: 12px;
+  height: 12px;
+  margin: 0;
+  accent-color: #4338ca;
+}
+
+.scenario-feeder-grade-chip.is-off {
+  color: #6b7280;
+  background: #f3f4f6;
+  border-color: #e5e7eb;
+  text-decoration: line-through;
+}
+
+.scenario-feeder-grade-chip.is-locked {
+  cursor: not-allowed;
+  background: #d1fae5;
+  border-color: #6ee7b7;
+  color: #065f46;
+}
+
+.scenario-feeder-base-flag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #ffffff;
+  background: #1d4ed8;
+  border-radius: 999px;
+  vertical-align: middle;
+}
+
+/* Boundary sandbox: boundaries-panel + per-boundary rows */
+.sandbox-boundaries-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+
+.sandbox-boundaries-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.sandbox-boundaries-count {
+  margin-left: auto;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.sandbox-boundaries-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sandbox-boundary-row {
+  display: grid;
+  grid-template-columns: auto auto 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.sandbox-boundary-row.is-active {
+  border-color: #1d4ed8;
+  background: #eff6ff;
+  box-shadow: 0 0 0 2px rgba(29, 78, 216, 0.15);
+}
+
+.sandbox-boundary-row__radio {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+}
+
+.sandbox-boundary-row__swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid rgba(15, 23, 42, 0.2);
+  flex-shrink: 0;
+}
+
+.sandbox-boundary-row__body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.sandbox-boundary-row__name {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: #0f172a;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 2px 6px;
+  width: 100%;
+  min-width: 0;
+  font-family: inherit;
+}
+
+.sandbox-boundary-row__name:hover:not(:focus) {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+}
+
+.sandbox-boundary-row__name:focus {
+  outline: none;
+  background: #ffffff;
+  border-color: #2563eb;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.18);
+}
+
+.sandbox-boundary-row__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.72rem;
+  color: #64748b;
+}
+
+.sandbox-boundary-row__base-select {
+  flex: 1;
+  min-width: 110px;
+  font-size: 0.74rem;
+  padding: 3px 6px;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #1f2937;
+  font-family: inherit;
+}
+
+.sandbox-boundary-row__hex-count {
+  font-weight: 600;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+}
+
+.sandbox-boundary-row__delete {
+  appearance: none;
+  background: transparent;
+  border: 1px solid transparent;
+  color: #ef4444;
+  font-size: 1.1rem;
+  line-height: 1;
+  padding: 2px 7px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.sandbox-boundary-row__delete:hover {
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.sandbox-add-boundary-btn {
+  align-self: flex-start;
+  padding: 6px 12px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #1d4ed8;
+  background: #ffffff;
+  border: 1px dashed #93c5fd;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.sandbox-add-boundary-btn:hover:not(:disabled) {
+  background: #eff6ff;
+  border-color: #2563eb;
+  color: #1e3a8a;
+}
+
+.sandbox-add-boundary-btn:disabled {
+  color: #94a3b8;
+  border-color: #e2e8f0;
+  cursor: not-allowed;
+}
+
+#sandbox-overlap-notice {
+  margin: 4px 0 0;
+  color: #b45309;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+}
+
+/* Per-boundary grade-toggle list inside the boundary row.
+   Spans columns 3..-1 so the leftmost chip aligns vertically with the
+   left edge of the base-school dropdown (also in column 3 of the row). */
+.sandbox-boundary-row__grades-wrap {
+  grid-column: 3 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.sandbox-boundary-row__grade-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0;
+}
+
+.sandbox-boundary-row__grade-chip[data-conflict="true"] {
+  outline: 1px solid #dc2626;
+  background: #fef2f2;
+}
+
+.sandbox-boundary-row__grade-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: #1e293b;
+  background: #eef2ff;
+  border: 1px solid #c7d2fe;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.sandbox-boundary-row__grade-chip.is-off {
+  color: #6b7280;
+  background: #f3f4f6;
+  border-color: #e5e7eb;
+  text-decoration: line-through;
+}
+
+.sandbox-boundary-row__grade-chip input[type="checkbox"] {
+  width: 11px;
+  height: 11px;
+  margin: 0;
+  accent-color: #4338ca;
+}
+
+.sandbox-boundary-row__copy-grades {
+  align-self: flex-start;
+  padding: 3px 8px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: #1d4ed8;
+  background: #ffffff;
+  border: 1px solid #c7d2fe;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.sandbox-boundary-row__copy-grades:hover {
+  background: #eff6ff;
+}
+
+/* Summary table at bottom of sandbox sub-tab */
+.sandbox-summary-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.sandbox-summary-table-wrap {
+  overflow-x: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.sandbox-summary-table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.8rem;
+}
+
+.sandbox-summary-table th,
+.sandbox-summary-table td {
+  padding: 6px 9px;
+  border-bottom: 1px solid #f1f5f9;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: #1f2937;
+}
+
+.sandbox-summary-table th:first-child,
+.sandbox-summary-table td:first-child {
+  text-align: left;
+  font-weight: 600;
+  color: #0f172a;
+  position: sticky;
+  left: 0;
+  background: #ffffff;
+}
+
+.sandbox-summary-table thead th {
+  background: #f8fafc;
+  font-weight: 700;
+  font-size: 0.74rem;
+  color: #0f172a;
+  border-bottom: 2px solid #cbd5e1;
+}
+
+.sandbox-summary-table thead th .sandbox-summary-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  margin-right: 5px;
+  vertical-align: middle;
+  border: 1.5px solid rgba(15, 23, 42, 0.2);
+}
+
+.sandbox-summary-table tr.sandbox-summary-row--totals td,
+.sandbox-summary-table tr.sandbox-summary-row--totals th {
+  border-top: 2px solid #cbd5e1;
+  font-weight: 700;
+  background: #f8fafc;
+}
+
+.sandbox-summary-table tr.sandbox-summary-row--capacity td {
+  color: #475569;
+  background: #fafafa;
+}
+
+.sandbox-summary-table tr.sandbox-summary-row--utilization td {
+  font-weight: 700;
+  color: #0f172a;
+  background: #fafafa;
+}
+
+/* Scenario: chart + grade-summary side-by-side layout */
+.scenario-enrollment-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.scenario-enrollment-row > #scenario-enrollment-chart {
+  flex: 1 1 360px;
+  min-width: 0;
+}
+
+.scenario-grade-summary {
+  flex: 0 0 260px;
+  max-width: 320px;
+  margin: 0;
+  padding: 10px 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+}
+
+.scenario-grade-summary-heading {
+  margin: 0 0 8px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #334155;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.scenario-grade-summary-heading #scenario-grade-summary-year {
+  color: #1d4ed8;
+}
+
+.scenario-stack-seg {
+  transition: opacity 0.15s ease, stroke 0.15s ease, stroke-width 0.15s ease;
+}
+
+.scenario-stack-seg.is-bar-hover {
+  opacity: 0.85;
+}
+
+.scenario-stack-seg.is-bar-locked {
+  stroke: #0f172a;
+  stroke-width: 2.25;
+}
+
+.scenario-grade-summary-table-wrap {
+  overflow-x: auto;
+}
+
+.scenario-grade-summary-empty {
+  margin: 0;
+  font-size: 0.78rem;
+  color: #6b7280;
+  font-style: italic;
+}
+
+.scenario-grade-summary-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.scenario-grade-summary-table th,
+.scenario-grade-summary-table td {
+  padding: 4px 8px;
+  font-size: 0.78rem;
+  text-align: right;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.scenario-grade-summary-table th:first-child,
+.scenario-grade-summary-table td:first-child {
+  text-align: left;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.scenario-grade-summary-table thead th {
+  background: transparent;
+  font-weight: 700;
+  color: #0f172a;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  border-bottom: 2px solid #cbd5e1;
+}
+
+.scenario-grade-summary-table tr.scenario-grade-summary-row--total td,
+.scenario-grade-summary-table tr.scenario-grade-summary-row--total th {
+  border-top: 2px solid #cbd5e1;
+  border-bottom: none;
+  font-weight: 700;
+  background: transparent;
+  color: #0f172a;
 }
