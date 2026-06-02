@@ -4059,6 +4059,34 @@ button.sandbox-school-expand:hover {
   color: #111827;
   padding-bottom: 4px;
   border-bottom: 1px solid #e5e7eb;
+  /* Two-column layout: school + travel-shed phrase on the left, grades-served
+     annotation on the right (small italic). Wraps if room runs short. */
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.travel-shed-hover-title__main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.travel-shed-hover-title__grades {
+  flex: 0 0 auto;
+  font-family: "Franklin Gothic Book", "Franklin Gothic", "Libre Franklin",
+    "Arial Narrow", sans-serif;
+  font-style: italic;
+  font-weight: 400;
+  font-size: 0.7rem;
+  color: #4b5563;
+  white-space: nowrap;
+}
+
+.travel-shed-hover-title__grades strong {
+  font-weight: 700;
+  color: #111827;
 }
 
 /* Single column: header + stack of rows; no internal scroll. */
@@ -4124,6 +4152,12 @@ button.sandbox-school-expand:hover {
 
 .travel-shed-residence-row--served {
   color: #111827;
+}
+
+/* Grade label in served-grade rows is also bolded so the row reads with
+   parallel emphasis on both columns (grade + student-residence count). */
+.travel-shed-residence-row--served .travel-shed-residence-grade {
+  font-weight: 700;
 }
 
 .travel-shed-residence-grade {
@@ -4236,9 +4270,9 @@ button.sandbox-school-expand:hover {
 }
 
 .scenario-subtab-reset-btn:hover {
-  background: #f1f5f9;
-  color: #1e293b;
-  border-color: #94a3b8;
+  background: #ef4444;
+  color: #ffffff;
+  border-color: #dc2626;
 }
 
 .scenario-subtab-reset-btn:focus-visible {
@@ -4275,9 +4309,9 @@ button.sandbox-school-expand:hover {
   padding: 6px 14px;
   font-size: 0.78rem;
   font-weight: 600;
-  color: #1d4ed8;
+  color: #475569;
   background: #ffffff;
-  border: 1px solid #93c5fd;
+  border: 1px solid #cbd5e1;
   border-radius: 6px;
   cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease,
@@ -4287,14 +4321,15 @@ button.sandbox-school-expand:hover {
   gap: 6px;
 }
 
-.scenario-view-tutorial-btn:hover {
-  background: #eff6ff;
-  border-color: #2563eb;
-  color: #1e3a8a;
+.scenario-view-tutorial-btn:hover,
+.scenario-view-tutorial-btn:active {
+  background: var(--brand-pe-orange);
+  border-color: var(--brand-pe-orange);
+  color: #ffffff;
 }
 
 .scenario-view-tutorial-btn:focus-visible {
-  outline: 2px solid #1d4ed8;
+  outline: 2px solid var(--brand-pe-orange);
   outline-offset: 2px;
 }
 
@@ -4305,8 +4340,9 @@ button.sandbox-school-expand:hover {
 }
 
 .scenario-save-share-btn:hover {
-  background: #1d4ed8;
-  border-color: #1e40af;
+  background: #10b981;
+  border-color: #059669;
+  color: #ffffff;
 }
 
 .scenario-save-share-btn:focus-visible {

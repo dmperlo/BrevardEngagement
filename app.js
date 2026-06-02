@@ -8742,6 +8742,7 @@
       : (baseProps ? scenarioFeederRowSchoolLevel({ props: baseProps }) : "elementary");
     var baseColor = scenarioBaseSolidColorForLevel(baseLevel || "elementary");
     var baseName = baseProps ? schoolNameForSelect(baseProps) : "Base school";
+    var baseShortName = baseProps ? schoolShortNameFromProps(baseProps) : baseName;
 
     /* Levels actually present in the weighted spec (excluding the base). Used to dynamically build the legend. */
     var legendLevelOrderPresent = [];
@@ -8858,6 +8859,7 @@
       baseCapacity: baseCapacity,
       legend: {
         baseName: baseName,
+        baseShortName: baseShortName,
         baseColor: baseColor,
         baseLevel: baseLevel || "elementary",
         baseInWeighted: baseInWeighted,
@@ -8906,10 +8908,12 @@
       maxVal = Math.ceil(baseCapacity * 1.06);
     }
     var n = periods.length;
-    /* Extra left-edge room so the two-line "[School]\nFactored Capacity"
-       label has space. Budget is sized to the longer of the two label lines
-       at ~6.4px per char (font-size 11). Clamped to a sane range. */
-    var capacityLabelExtraLeft = 0;
+    /* Left margin = width of the two-line "[School]\nFactored Capacity: N"
+       label plus a small gap. Label is left-justified at x=0; bars/dashed
+       line begin at `ml`, so this keeps the dashed reference line directly
+       adjacent to its label with no awkward middle gap. When there's no
+       capacity to plot, fall back to a tiny axis padding. */
+    var ml;
     if (baseCapacity != null) {
       var nameForBudget =
         stacked.legend && stacked.legend.baseName
@@ -8921,12 +8925,13 @@
         nameForBudget.length,
         capValueForBudget.length
       );
-      capacityLabelExtraLeft = Math.min(
-        240,
-        Math.max(120, Math.ceil(longestChars * 6.4) + 14)
+      ml = Math.min(
+        260,
+        Math.max(40, Math.ceil(longestChars * 6.4) + 10)
       );
+    } else {
+      ml = 36;
     }
-    var ml = 36 + capacityLabelExtraLeft;
     var mb = 54;
     var mt = 42;
     var mr = 10;
@@ -8946,7 +8951,7 @@
       '<div id="scenario-enrollment-tooltip" class="scenario-enrollment-tooltip" hidden></div>'
     );
     parts.push(
-      '<svg xmlns="http://www.w3.org/2000/svg" class="scenario-enrollment-svg" style="min-width:' +
+      '<svg xmlns="http://www.w3.org/2000/svg" class="scenario-enrollment-svg" preserveAspectRatio="xMinYMin meet" style="min-width:' +
         w +
         'px" viewBox="0 0 ' +
         w +
@@ -9024,11 +9029,14 @@
     }
     var legendInfo = stacked.legend || null;
     /* Dashed reference line: base school's factored capacity. Drawn last so
-       it sits visually on top of the bars. */
+       it sits visually on top of the bars. We tag the line + label with
+       data-attrs so a post-render pass can snap the line's left endpoint to
+       the label's actual right edge (eliminating the visible gap caused by
+       our coarse character-width estimate for `ml`). */
     if (baseCapacity != null) {
       var capY = mt + ih - (baseCapacity / maxVal) * ih;
       parts.push(
-        '<line x1="' +
+        '<line data-scenario-capacity-line="1" x1="' +
           ml +
           '" y1="' +
           capY.toFixed(1) +
@@ -9038,20 +9046,21 @@
           capY.toFixed(1) +
           '" stroke="#dc2626" stroke-width="0.9" stroke-dasharray="5 4" pointer-events="none"/>'
       );
-      /* Two-line label sits on the LEFT side of the line, vertically centered:
-         line 1 = base school name, line 2 = "Factored Capacity: <value>". */
-      var capLabelX = ml - 6;
+      /* Two-line label sits at the LEFT edge of the chart wrap (left-justified
+         to match the leftmost legend item below the chart). Line 1 = base
+         school name, line 2 = "Factored Capacity: <value>". */
+      var capLabelX = 0;
       var capLabelY = capY;
       var capSchoolName =
         legendInfo && legendInfo.baseName ? String(legendInfo.baseName) : "";
       var capValueText =
         "Factored Capacity: " + Math.round(baseCapacity).toLocaleString();
       parts.push(
-        '<text x="' +
+        '<text data-scenario-capacity-label="1" x="' +
           capLabelX +
           '" y="' +
           capLabelY.toFixed(1) +
-          '" text-anchor="end" font-size="11" font-weight="600" fill="#dc2626" font-family="Libre Franklin, sans-serif" pointer-events="none">' +
+          '" text-anchor="start" font-size="11" font-weight="600" fill="#dc2626" font-family="Libre Franklin, sans-serif" pointer-events="none">' +
           '<tspan x="' +
           capLabelX +
           '" dy="-0.2em">' +
@@ -9068,11 +9077,13 @@
     parts.push("</svg>");
     var legendItems = [];
     if (legendInfo && legendInfo.baseInWeighted) {
+      var legendBaseLabel =
+        legendInfo.baseShortName || legendInfo.baseName || "Base school";
       legendItems.push(
         '<span><i style="background:' +
           escapeXmlText(legendInfo.baseColor) +
           '"></i> Base school: ' +
-          escapeXmlText(legendInfo.baseName) +
+          escapeXmlText(legendBaseLabel) +
           "</span>"
       );
     }
@@ -9091,10 +9102,10 @@
       }
     }
     if (baseCapacity != null) {
-      /* Compact dashed swatch (matches solid swatches' 12px footprint) keeps
-         the legend on 2 rows rather than wrapping to 3. */
+      /* Ultra-compact dashed swatch — thin stroke, short footprint, many
+         dashes to mirror the chart's dashed reference line at small scale. */
       legendItems.push(
-        '<span><svg width="14" height="10" viewBox="0 0 14 10" aria-hidden="true" style="vertical-align:middle;margin-right:4px;flex-shrink:0"><line x1="0" y1="5" x2="14" y2="5" stroke="#dc2626" stroke-width="0.6" stroke-dasharray="3 2"/></svg> Factored capacity</span>'
+        '<span><svg width="10" height="6" viewBox="0 0 10 6" aria-hidden="true" style="vertical-align:middle;margin-right:4px;flex-shrink:0"><line x1="0" y1="3" x2="10" y2="3" stroke="#dc2626" stroke-width="0.4" stroke-dasharray="0.6 0.5"/></svg> Factored capacity</span>'
       );
     }
     if (legendItems.length) {
@@ -9117,6 +9128,25 @@
     var svg = root.querySelector(".scenario-enrollment-svg");
     var tip = document.getElementById("scenario-enrollment-tooltip");
     if (!svg || !tip) return;
+
+    /* Reunite the capacity label and its dashed line: snap the line's left
+       endpoint to the label's actual right edge (viewBox units). Our static
+       per-character estimate of `ml` over-budgets by a few px, leaving a
+       visible gap. getBBox() returns the exact rendered width. */
+    try {
+      var capLineEl = svg.querySelector("[data-scenario-capacity-line='1']");
+      var capLabelEl = svg.querySelector("[data-scenario-capacity-label='1']");
+      if (capLineEl && capLabelEl && typeof capLabelEl.getBBox === "function") {
+        var bb = capLabelEl.getBBox();
+        if (bb && isFinite(bb.x) && isFinite(bb.width) && bb.width > 0) {
+          /* 4 px breathing room between the label and the dashed line. */
+          var snappedX = bb.x + bb.width + 4;
+          capLineEl.setAttribute("x1", snappedX.toFixed(1));
+        }
+      }
+    } catch (eSnap) {
+      /* getBBox can throw on detached SVGs; fall back to the static ml. */
+    }
     var currentHoverBar = null;
 
     function rectsForBar(barIndex) {
@@ -9596,7 +9626,7 @@
   function ethnicitySliceColor(label, idx) {
     var s = String(label).trim().toLowerCase();
     if (s.indexOf("white") >= 0 && s.indexOf("non-hispanic") >= 0) {
-      return "#93612c";
+      return "#fdd835";
     }
     if (s.indexOf("black") >= 0 && s.indexOf("non-hispanic") >= 0) {
       return "#fb8c00";
@@ -9609,7 +9639,7 @@
       s.indexOf("multiracial") >= 0 ||
       s.indexOf("mixed race") >= 0
     ) {
-      return "#fdd835";
+      return "#93612c";
     }
     if (s === "asian") {
       return "#c0ca33";
@@ -14690,8 +14720,22 @@
       milesRounded != null && isFinite(milesRounded)
         ? Math.round(milesRounded)
         : 0;
-    var titleLine =
+    var titleMain =
       escapeHtml(titleSchool) + ": " + (miN > 0 ? miN : "—") + " Mi Travel Shed";
+    var gradesServedDisplay =
+      m && m.grades_served
+        ? standardCapitalization(normalizeGradesServedForUi(m.grades_served))
+        : "";
+    var gradesAnnotation = gradesServedDisplay
+      ? '<span class="travel-shed-hover-title__grades">Grades Served: <strong>' +
+          escapeHtml(gradesServedDisplay) +
+          "</strong></span>"
+      : "";
+    var titleLine =
+      '<span class="travel-shed-hover-title__main">' +
+      titleMain +
+      "</span>" +
+      gradesAnnotation;
     if (!totalByCanon || !Object.keys(totalByCanon).length) {
       return (
         '<div class="travel-shed-hover-inner travel-shed-hover-inner--residence">' +
