@@ -249,6 +249,17 @@ body.dashboard-unlocked {
   font-weight: 700;
 }
 
+.welcome-survey-link {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.welcome-survey-link:hover,
+.welcome-survey-link:focus-visible {
+  color: #c2410c;
+}
+
 .welcome-video-title {
   margin-top: 0;
 }
@@ -262,20 +273,46 @@ body.dashboard-unlocked {
 
 .welcome-title {
   margin: 0 0 16px;
-  font-size: clamp(1.45rem, 4vw, 2rem);
+  font-size: clamp(1.3rem, 2.8vw, 1.8rem);
   font-weight: 700;
   line-height: 1.2;
   color: #111827;
   text-align: left;
+  white-space: nowrap;
 }
 
 .welcome-title__line--district {
-  display: block;
+  display: inline;
 }
 
 .welcome-title__line--product {
-  display: block;
+  display: inline;
   color: var(--brand-pe-orange);
+}
+
+.welcome-header__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.welcome-header__text .welcome-title {
+  margin-bottom: 2px;
+}
+
+.welcome-subtitle {
+  margin: 0;
+  font-family: "Franklin Gothic Book", "Libre Franklin", sans-serif;
+  font-size: 1rem;
+  font-weight: 500;
+  line-height: 1.45;
+  color: #334155;
+  text-align: left;
+}
+
+.welcome-subtitle strong {
+  color: #0f172a;
+  font-weight: 700;
 }
 
 .welcome-intro {
@@ -384,6 +421,87 @@ body.dashboard-unlocked {
   pointer-events: none;
 }
 
+/* "Explore at your own pace" guide under the video walkthrough. A compact
+   illustrated list pointing users to each view, sized to match the right
+   column without overwhelming the page. */
+.welcome-explore {
+  margin-top: 20px;
+  padding: 16px 18px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.welcome-explore__title {
+  margin: 0 0 6px;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #111827;
+}
+
+.welcome-explore__intro {
+  margin: 0 0 14px;
+  font-family: "Franklin Gothic Book", "Libre Franklin", sans-serif;
+  font-size: 0.92rem;
+  font-weight: 500;
+  line-height: 1.5;
+  color: #475569;
+}
+
+.welcome-explore__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.welcome-explore__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.welcome-explore__icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: #fff;
+  border: 1px solid #fed7aa;
+  color: var(--brand-pe-orange);
+}
+
+.welcome-explore__text {
+  font-family: "Franklin Gothic Book", "Libre Franklin", sans-serif;
+  font-size: 0.92rem;
+  font-weight: 500;
+  line-height: 1.5;
+  color: #334155;
+}
+
+.welcome-explore__link {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 700;
+  color: var(--brand-pe-orange);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.welcome-explore__link:hover,
+.welcome-explore__link:focus-visible {
+  color: #c2410c;
+}
+
 .welcome-survey-text {
   margin: 0;
   font-family: "Franklin Gothic Book", "Libre Franklin", sans-serif;
@@ -418,6 +536,24 @@ body.dashboard-unlocked {
   font-weight: 500;
   line-height: 1.45;
   color: #4b5563;
+}
+
+.welcome-device-note {
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  border-left: 4px solid var(--brand-pe-orange);
+  border-radius: 6px;
+  background: #fff6ed;
+  font-family: "Franklin Gothic Book", "Libre Franklin", sans-serif;
+  font-size: 0.9rem;
+  font-weight: 500;
+  line-height: 1.45;
+  color: #7c3a06;
+}
+
+.welcome-device-note strong {
+  color: #9a3412;
+  font-weight: 700;
 }
 
 .welcome-form {
@@ -1617,6 +1753,56 @@ body.dashboard-unlocked {
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: #475569;
+}
+
+/* Collapsible "How to use" (native <details>/<summary>). */
+summary.panel-howto__title {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  user-select: none;
+}
+
+summary.panel-howto__title::-webkit-details-marker {
+  display: none;
+}
+
+/* Custom chevron that rotates when the section is open. */
+summary.panel-howto__title::before {
+  content: "";
+  width: 0.45em;
+  height: 0.45em;
+  border-right: 2px solid #64748b;
+  border-bottom: 2px solid #64748b;
+  transform: rotate(-45deg);
+  transition: transform 0.2s ease;
+  flex-shrink: 0;
+}
+
+details.panel-howto[open] > summary.panel-howto__title::before {
+  transform: rotate(45deg);
+}
+
+/* No gap below the summary when the section is collapsed. */
+details.panel-howto:not([open]) > summary.panel-howto__title {
+  margin-bottom: 0;
+}
+
+summary.panel-howto__title:focus-visible {
+  outline: 2px solid var(--brand-pe-orange);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+/* Parenthetical state hint ("(click to expand/collapse)") next to the title. */
+.panel-howto__hint {
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+  color: #94a3b8;
+  font-style: italic;
 }
 
 .panel-howto__list {
@@ -3415,7 +3601,7 @@ button.sandbox-school-expand:hover {
   right: 12px;
   left: auto;
   top: 12px;
-  max-width: min(360px, calc(100% - 24px));
+  max-width: min(324px, calc(100% - 24px));
   padding: 0;
   background: rgba(255, 255, 255, 0.94);
   border-radius: 8px;
@@ -3460,6 +3646,22 @@ button.sandbox-school-expand:hover {
 .toolbar--collapsed .toolbar-toggle-chevron {
   transform: rotate(-45deg);
   margin-top: 0.1em;
+}
+
+/* When the Map Layers menu is collapsed, the toggle reads as an orange
+   "expand" affordance: brand-orange fill, white label + chevron. */
+.toolbar--collapsed .toolbar-toggle {
+  background: var(--brand-pe-orange);
+  color: #ffffff;
+}
+
+.toolbar--collapsed .toolbar-toggle:hover {
+  background: #e64a0b;
+}
+
+.toolbar--collapsed .toolbar-toggle-chevron {
+  border-right-color: #ffffff;
+  border-bottom-color: #ffffff;
 }
 
 .toolbar-panel {
@@ -3733,6 +3935,23 @@ button.sandbox-school-expand:hover {
   flex-wrap: wrap;
   gap: 8px 14px;
   font-size: 0.85rem;
+}
+
+/* Grade-band rows (Elementary / Middle / High) stay on a single line in the
+   narrower Map Layers menu: condense the column gap and trim the font ~1px so
+   the three items fit without wrapping. */
+#boundary-toggles,
+#school-toggles,
+#school-parcel-toggles {
+  flex-wrap: nowrap;
+  gap: 8px 9px;
+  font-size: 0.79rem;
+}
+
+#boundary-toggles label,
+#school-toggles label,
+#school-parcel-toggles label {
+  white-space: nowrap;
 }
 
 .toggles label {
@@ -4904,35 +5123,46 @@ button.sandbox-school-expand:hover {
 
 .sandbox-boundary-row {
   display: grid;
-  grid-template-columns: auto auto 1fr auto;
+  grid-template-columns: auto 1fr auto;
   align-items: center;
   gap: 8px;
   padding: 8px 10px;
   background: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 6px;
+  cursor: pointer;
   transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
 }
 
-.sandbox-boundary-row.is-active {
-  border-color: #1d4ed8;
-  background: #eff6ff;
-  box-shadow: 0 0 0 2px rgba(29, 78, 216, 0.15);
+.sandbox-boundary-row:hover:not(.is-active) {
+  border-color: #cbd5e1;
+  background: #f8fafc;
 }
 
-.sandbox-boundary-row__radio {
-  margin: 0;
-  width: 16px;
-  height: 16px;
-  cursor: pointer;
+/* Active row is highlighted in its own boundary color (set via the
+   --bnd-accent / --bnd-tint / --bnd-glow custom properties in app.js). */
+.sandbox-boundary-row.is-active {
+  border-color: var(--bnd-accent, #1d4ed8);
+  background: var(--bnd-tint, #eff6ff);
+  box-shadow: inset 4px 0 0 0 var(--bnd-accent, #1d4ed8),
+    0 0 0 2px var(--bnd-glow, rgba(29, 78, 216, 0.15));
 }
 
 .sandbox-boundary-row__swatch {
   width: 18px;
   height: 18px;
+  padding: 0;
   border-radius: 50%;
   border: 2px solid rgba(15, 23, 42, 0.2);
   flex-shrink: 0;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.sandbox-boundary-row__swatch:focus-visible {
+  outline: 2px solid var(--bnd-accent, #1d4ed8);
+  outline-offset: 2px;
 }
 
 .sandbox-boundary-row__body {
@@ -5051,7 +5281,7 @@ button.sandbox-school-expand:hover {
    Spans columns 3..-1 so the leftmost chip aligns vertically with the
    left edge of the base-school dropdown (also in column 3 of the row). */
 .sandbox-boundary-row__grades-wrap {
-  grid-column: 3 / -1;
+  grid-column: 2 / -1;
   display: flex;
   flex-direction: column;
   gap: 6px;

@@ -239,8 +239,12 @@
       type: "FeatureCollection",
       features: schoolsFc.features.map(function (ft) {
         var p = ft.properties;
-        var merged = schoolPropsWithMasterType(p);
-        return Object.assign({}, ft, { properties: merged || p });
+        var merged = schoolPropsWithMasterType(p) || p;
+        /* Short-form name used by the map label symbol layer (e.g., "Golfview ES"). */
+        var withLabel = Object.assign({}, merged, {
+          _mapLabel: schoolShortNameFromProps(merged),
+        });
+        return Object.assign({}, ft, { properties: withLabel });
       }),
     };
   }
@@ -1717,11 +1721,22 @@
     var homeschoolFc = results[16];
     CHARTER_SCHOOL_MSIDS = buildCharterSchoolMsidSet(schools, charterFc);
 
+    /* Build homeschool fallback geometry first so the filler mesh can treat those
+       cells as occupied (prevents overlapping filler hexes on homeschool hexes). */
+    HOMESCHOOL_HEX_GEOMETRY_FALLBACK = buildHomeschoolHexGeometryFallback(
+      homeschoolFc && homeschoolFc.features ? homeschoolFc : null
+    );
     if (studentHexFc && studentHexFc.features && studentHexFc.features.length) {
       STUDENT_HEX_INDEX = buildStudentHexIndex(studentHexFc);
       TRAVEL_SHED_RESIDENCE_INDEX = buildTravelShedResidenceIndex(studentHexFc);
       EMPTY_HEX_GEOMETRY = buildEmptyHexGeometryMesh(
-        STUDENT_HEX_INDEX ? STUDENT_HEX_INDEX.geometryByHexKey : null
+        STUDENT_HEX_INDEX ? STUDENT_HEX_INDEX.geometryByHexKey : null,
+        HOMESCHOOL_HEX_GEOMETRY_FALLBACK,
+        [].concat(
+          es && es.features ? es.features : [],
+          ms && ms.features ? ms.features : [],
+          hs && hs.features ? hs.features : []
+        )
       );
     } else {
       STUDENT_HEX_INDEX = null;
@@ -1730,9 +1745,6 @@
     }
     rebuildCharterAttendanceGradesLabelByMsid();
     HOMESCHOOL_HEX_COUNTS = buildHomeschoolHexCounts(
-      homeschoolFc && homeschoolFc.features ? homeschoolFc : null
-    );
-    HOMESCHOOL_HEX_GEOMETRY_FALLBACK = buildHomeschoolHexGeometryFallback(
       homeschoolFc && homeschoolFc.features ? homeschoolFc : null
     );
     HOMESCHOOL_DETAILS_BY_HEX_KEY = buildHomeschoolDetailsByHexKey(
@@ -2603,7 +2615,11 @@
             ],
             "line-opacity": 0.88,
           },
-          layout: { visibility: "none" },
+          layout: {
+            "line-cap": "round",
+            "line-join": "round",
+            visibility: "none",
+          },
         });
         map.addSource("boundary-sandbox-hex", {
           type: "geojson",
@@ -2656,7 +2672,14 @@
             ],
             "line-opacity": 0.92,
           },
-          layout: { visibility: "none" },
+          /* Round caps/joins close the tiny gaps at hex corners: the outline is
+             emitted as many separate 2-vertex edge segments (not chained rings),
+             so butt caps leave hairline gaps where segments meet at a vertex. */
+          layout: {
+            "line-cap": "round",
+            "line-join": "round",
+            visibility: "none",
+          },
         });
         map.addSource("boundary-sandbox-lasso-trace", {
           type: "geojson",
@@ -2806,6 +2829,85 @@
           }
         );
 
+        /* School name labels: only visible once zoomed past the neighborhood-scale
+           privacy threshold (same zoom that hides the residence density heatmaps).
+           Each label layer is tied to its point-layer toggle (see setupToggles),
+           and text is colored to match the school type's swatch. */
+        var schoolLabelBaseLayout = {
+          visibility: "none",
+          "text-field": ["coalesce", ["get", "_mapLabel"], ""],
+          "text-font": ["Open Sans Bold", "Arial Unicode MS Bold"],
+          "text-size": 11,
+          "text-anchor": "top",
+          "text-offset": [0, 0.85],
+          "text-max-width": 9,
+          "text-padding": 2,
+          "text-optional": true,
+        };
+        function addSchoolLabelLayer(id, src, filter, textColor) {
+          if (map.getLayer(id)) return;
+          var def = {
+            id: id,
+            type: "symbol",
+            source: src,
+            /* One full zoom stop further out than the density-hide threshold, so
+               labels appear a bit earlier than that privacy zoom level. */
+            minzoom: RESIDENCE_HEATMAP_HIDE_ZOOM - 1,
+            layout: schoolLabelBaseLayout,
+            paint: {
+              "text-color": textColor,
+              "text-halo-color": "#ffffff",
+              "text-halo-width": 1.6,
+              "text-halo-blur": 0.3,
+              "text-opacity": 0.96,
+            },
+          };
+          if (filter) def.filter = filter;
+          map.addLayer(def);
+        }
+        /* Label collision priority: in Mapbox GL JS, when labels collide the
+           LATER-added layer wins. Add lowest priority first so that, on overlap,
+           traditional school labels beat charter, and charter beats private:
+           private (first) < charter < elementary/middle/high (last). */
+        addSchoolLabelLayer(
+          "schools-private-label",
+          "private-schools",
+          null,
+          /* Gold midway between the dark text gold (#a16207) and the private
+             swatch fill (#eab308) — readable against white, a hair brighter. */
+          "#c68b08"
+        );
+        addSchoolLabelLayer(
+          "schools-charter-label",
+          "charter-schools",
+          ["==", ["get", "TYPE"], "CHARTER"],
+          PALETTE.charter.fill
+        );
+        addSchoolLabelLayer(
+          "schools-elementary-label",
+          "schools",
+          ["==", ["get", "TYPE"], "ELEMENTARY"],
+          PALETTE.elementary.fill
+        );
+        addSchoolLabelLayer(
+          "schools-middle-label",
+          "schools",
+          ["==", ["get", "TYPE"], "MIDDLE"],
+          PALETTE.middle.fill
+        );
+        addSchoolLabelLayer(
+          "schools-high-label",
+          "schools",
+          ["any", ["==", ["get", "TYPE"], "HIGH"], ["==", ["get", "TYPE"], "JR SR HIGH"]],
+          [
+            "match",
+            ["get", "TYPE"],
+            "JR SR HIGH",
+            PALETTE.jrSr.fill,
+            PALETTE.high.fill,
+          ]
+        );
+
         /**
          * Default stack draws municipal hover under HS/MS/ES fills — the stroke is invisible. Place it above
          * assignment boundaries (before parcels) so the hover line is actually visible.
@@ -2843,11 +2945,22 @@
         GEO_CACHE.private = privateFc || null;
         resetSandboxHexInCountyCache();
 
+        /* Build homeschool fallback geometry first so the filler mesh can treat those
+           cells as occupied (prevents overlapping filler hexes on homeschool hexes). */
+        HOMESCHOOL_HEX_GEOMETRY_FALLBACK = buildHomeschoolHexGeometryFallback(
+          homeschoolFc && homeschoolFc.features ? homeschoolFc : null
+        );
         if (studentHexFc && studentHexFc.features && studentHexFc.features.length) {
           STUDENT_HEX_INDEX = buildStudentHexIndex(studentHexFc);
           TRAVEL_SHED_RESIDENCE_INDEX = buildTravelShedResidenceIndex(studentHexFc);
           EMPTY_HEX_GEOMETRY = buildEmptyHexGeometryMesh(
-            STUDENT_HEX_INDEX ? STUDENT_HEX_INDEX.geometryByHexKey : null
+            STUDENT_HEX_INDEX ? STUDENT_HEX_INDEX.geometryByHexKey : null,
+            HOMESCHOOL_HEX_GEOMETRY_FALLBACK,
+            [].concat(
+              es && es.features ? es.features : [],
+              ms && ms.features ? ms.features : [],
+              hs && hs.features ? hs.features : []
+            )
           );
         } else {
           STUDENT_HEX_INDEX = null;
@@ -2856,9 +2969,6 @@
         }
         rebuildCharterAttendanceGradesLabelByMsid();
         HOMESCHOOL_HEX_COUNTS = buildHomeschoolHexCounts(
-          homeschoolFc && homeschoolFc.features ? homeschoolFc : null
-        );
-        HOMESCHOOL_HEX_GEOMETRY_FALLBACK = buildHomeschoolHexGeometryFallback(
           homeschoolFc && homeschoolFc.features ? homeschoolFc : null
         );
         HOMESCHOOL_DETAILS_BY_HEX_KEY = buildHomeschoolDetailsByHexKey(
@@ -4369,10 +4479,12 @@
     var any = 0;
     var blocked = 0;
     var lMode = getBoundarySandboxHexMode();
-    /* Iterate both the real student-hex grid AND the synthetic filler grid.
-       Filler hexes contribute 0 students but are selectable, so the lasso
-       selection has no swiss-cheese holes where no students live. */
+    /* Iterate the real student-hex grid, the homeschool fallback grid, AND the
+       synthetic filler grid. Homeschool-only and filler hexes contribute 0
+       traditional students but are still selectable, so the lasso selection has
+       no swiss-cheese holes where no traditional-school students live. */
     var hexGeomMaps = [STUDENT_HEX_INDEX.geometryByHexKey];
+    if (HOMESCHOOL_HEX_GEOMETRY_FALLBACK) hexGeomMaps.push(HOMESCHOOL_HEX_GEOMETRY_FALLBACK);
     if (EMPTY_HEX_GEOMETRY) hexGeomMaps.push(EMPTY_HEX_GEOMETRY);
     for (var gmi = 0; gmi < hexGeomMaps.length; gmi++) {
       var gk = hexGeomMaps[gmi];
@@ -4819,7 +4931,7 @@
         '<div class="sandbox-grade-row" data-sandbox-atype-row="' +
           escapeHtml(String(row.key)) +
           '">' +
-          '<div class="sandbox-grade-check" title="Include in lists and demographics below">' +
+          '<div class="sandbox-grade-check" title="Count these students in the lists and charts below.">' +
           "<input" +
           chk +
           ' type="checkbox" class="sandbox-attendance-type-toggle" data-atype="' +
@@ -4827,7 +4939,7 @@
           '" aria-label="' +
           escapeHtml(aLab) +
           '" title="' +
-          escapeHtml("Include in details below: " + row.label) +
+          escapeHtml("Count these students below: " + row.label) +
           '" />' +
           "</div>" +
           '<div class="sandbox-grade-label-col">' +
@@ -5199,7 +5311,7 @@
         (selAllChecked ? " checked" : "") +
         ' type="checkbox" class="sandbox-grade-select-all" ' +
         'aria-label="Select or clear all grades in this list" ' +
-        'title="Select or clear all grades" />' +
+        'title="Check or uncheck all grades." />' +
         "</div>" +
         '<div class="sandbox-grade-label-col sandbox-grade-label-col--select-all">All</div>' +
         '<div class="sandbox-grade-bar-area" aria-hidden="true"></div>' +
@@ -5225,13 +5337,13 @@
       var chk = inc ? " checked" : "";
       var toggleTitleShort =
         key === "__NOGRADE__"
-          ? "Include in attendance, zoned, and demographics: no grade code"
-          : "Include in attendance, zoned, and demographics: " + labFull;
+          ? "Count these students below: no grade listed"
+          : "Count these students below: grade " + labFull;
       parts.push(
         '<div class="sandbox-grade-row" data-sandbox-grade-row="' +
           escapeHtml(String(key)) +
           '">' +
-          '<div class="sandbox-grade-check" title="Include in attendance, zoned, and demographic counts">' +
+          '<div class="sandbox-grade-check" title="Count these students in the totals and charts below.">' +
           "<input" +
           chk +
           ' type="checkbox" class="sandbox-grade-toggle" data-grade-canon="' +
@@ -5812,6 +5924,43 @@
     updateBoundarySandboxSelectionOutline();
   }
 
+  /** Convert a #rrggbb hex color to an rgba() string at the given alpha. */
+  function sandboxHexToRgba(hex, alpha) {
+    var h = String(hex || "").replace("#", "");
+    if (h.length === 3) {
+      h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+    }
+    var r = parseInt(h.slice(0, 2), 16);
+    var g = parseInt(h.slice(2, 4), 16);
+    var b = parseInt(h.slice(4, 6), 16);
+    if (isNaN(r) || isNaN(g) || isNaN(b)) return "rgba(29,78,216," + alpha + ")";
+    return "rgba(" + r + "," + g + "," + b + "," + alpha + ")";
+  }
+
+  /** Update only the active-row highlight in the boundaries list (no full
+   *  re-render) so activating a boundary by clicking its row never steals
+   *  focus from an in-progress rename. */
+  function sandboxApplyActiveRowHighlight() {
+    var ul = document.getElementById("sandbox-boundaries-list");
+    if (!ul) return;
+    var rows = ul.querySelectorAll(".sandbox-boundary-row");
+    for (var i = 0; i < rows.length; i++) {
+      var rid = rows[i].getAttribute("data-boundary-id");
+      var on = rid === BOUNDARY_SANDBOX.activeBoundaryId;
+      rows[i].classList.toggle("is-active", on);
+      var sw = rows[i].querySelector(".sandbox-boundary-row__swatch");
+      if (sw) sw.setAttribute("aria-pressed", on ? "true" : "false");
+    }
+  }
+
+  /** Activate a boundary from a UI click/keypress and refresh the highlight. */
+  function sandboxActivateBoundaryFromUi(boundaryId) {
+    if (!boundaryId || boundaryId === BOUNDARY_SANDBOX.activeBoundaryId) return;
+    sandboxSetActiveBoundary(boundaryId);
+    sandboxApplyActiveRowHighlight();
+    updateSandboxSelectedHexCountUi();
+  }
+
   function sandboxResetAll() {
     /* Clear feature-state for every hex in every boundary, then drop boundaries. */
     clearAllBoundarySandboxHexFeatureStates();
@@ -5856,27 +6005,31 @@
       var li = document.createElement("li");
       li.className = "sandbox-boundary-row" + (b.id === activeId ? " is-active" : "");
       li.setAttribute("data-boundary-id", b.id);
-      /* Radio. */
-      var rad = document.createElement("input");
-      rad.type = "radio";
-      rad.name = "sandbox-active-boundary-radio";
-      rad.className = "sandbox-boundary-row__radio";
-      rad.checked = b.id === activeId;
-      rad.setAttribute("aria-label", "Make " + b.name + " the active drawing boundary");
-      rad.addEventListener("change", function (ev) {
-        var row = ev.target.closest(".sandbox-boundary-row");
+      /* Color-coordinate the active-row highlight with this boundary's palette
+         color (green for boundary 1, teal for boundary 2, etc.). */
+      li.style.setProperty("--bnd-accent", b.outline);
+      li.style.setProperty("--bnd-tint", sandboxHexToRgba(b.color, 0.14));
+      li.style.setProperty("--bnd-glow", sandboxHexToRgba(b.outline, 0.3));
+      /* Clicking anywhere in the row makes it the active boundary. */
+      li.addEventListener("click", function (ev) {
+        var row = ev.currentTarget;
         if (!row) return;
-        sandboxSetActiveBoundary(row.getAttribute("data-boundary-id"));
-        renderSandboxBoundariesPanel();
-        updateSandboxSelectedHexCountUi();
+        sandboxActivateBoundaryFromUi(row.getAttribute("data-boundary-id"));
       });
-      li.appendChild(rad);
-      /* Color swatch. */
-      var sw = document.createElement("span");
+      /* Color swatch doubles as the accessible activation control (keyboard
+         users can tab to it and press Enter/Space). */
+      var sw = document.createElement("button");
+      sw.type = "button";
       sw.className = "sandbox-boundary-row__swatch";
       sw.style.background = b.color;
       sw.style.borderColor = b.outline;
-      sw.setAttribute("aria-hidden", "true");
+      sw.setAttribute("aria-pressed", b.id === activeId ? "true" : "false");
+      sw.setAttribute("aria-label", "Make " + b.name + " the active boundary");
+      sw.addEventListener("click", function (ev) {
+        var row = ev.target.closest(".sandbox-boundary-row");
+        if (!row) return;
+        sandboxActivateBoundaryFromUi(row.getAttribute("data-boundary-id"));
+      });
       li.appendChild(sw);
       /* Body: name input + base-school select + hex count. */
       var body = document.createElement("div");
@@ -5927,11 +6080,19 @@
         var v = ev.target.value;
         var ms = v ? Number(v) : null;
         var bRec = sandboxActiveBoundary();
-        if (bRec) bRec.baseMsid = (ms != null && !isNaN(ms)) ? ms : null;
+        if (bRec) {
+          bRec.baseMsid = (ms != null && !isNaN(ms)) ? ms : null;
+          /* Auto-name the boundary after the chosen base school (shorthand). */
+          if (bRec.baseMsid != null) {
+            var baseShort = schoolShortNameForMsid(bRec.baseMsid);
+            if (baseShort) bRec.name = baseShort;
+          }
+        }
         var counts = prefillBoundarySandboxZonedHexesForBaseMsid(bRec ? bRec.baseMsid : null);
         if (counts && counts.skipped > 0) showSandboxOverlapNotice(counts.skipped);
         syncStudentHexLayer();
         updateSandboxSelectedHexCountUi();
+        renderSandboxBoundariesPanel(); /* reflect the auto-populated name */
         renderSandboxSummaryTable();
       });
       meta.appendChild(baseSel);
@@ -5950,10 +6111,11 @@
       var del = document.createElement("button");
       del.type = "button";
       del.className = "sandbox-boundary-row__delete";
-      del.title = "Remove boundary";
+      del.title = "Delete this boundary.";
       del.setAttribute("aria-label", "Remove " + b.name);
       del.innerHTML = "&times;";
       del.addEventListener("click", function (ev) {
+        ev.stopPropagation();
         var row = ev.target.closest(".sandbox-boundary-row");
         if (!row) return;
         var bid = row.getAttribute("data-boundary-id");
@@ -6012,7 +6174,7 @@
       copyBtn.type = "button";
       copyBtn.className = "sandbox-boundary-row__copy-grades";
       copyBtn.textContent = "Copy grade toggles to all boundaries";
-      copyBtn.title = "Copy this boundary's grade toggles to every other boundary";
+      copyBtn.title = "Use this boundary's grade choices for all the other boundaries.";
       (function (sourceB) {
         copyBtn.addEventListener("click", function (ev3) {
           ev3.stopPropagation();
@@ -6386,14 +6548,14 @@
       {
         id: "sch-es",
         label: "Elementary",
-        layerIds: ["schools-elementary"],
+        layerIds: ["schools-elementary", "schools-elementary-label"],
         swatchColor: PALETTE.elementary.fill,
         defaultChecked: true,
       },
       {
         id: "sch-ms",
         label: "Middle",
-        layerIds: ["schools-middle"],
+        layerIds: ["schools-middle", "schools-middle-label"],
         swatchColor: PALETTE.middle.fill,
         defaultChecked: true,
       },
@@ -6402,7 +6564,7 @@
         label: "High",
         sublabel: "(incl. Jr/Sr)",
         swatchVariant: "split-jr-sr",
-        layerIds: ["schools-high"],
+        layerIds: ["schools-high", "schools-high-label"],
         defaultChecked: true,
       },
     ];
@@ -6583,7 +6745,7 @@
       appendToggleRow(charterEl, {
         id: "charter-schools",
         label: "Charter schools",
-        layerIds: ["schools-charter"],
+        layerIds: ["schools-charter", "schools-charter-label"],
         swatchColor: PALETTE.charter.fill,
         defaultChecked: false,
       });
@@ -6599,7 +6761,7 @@
       appendToggleRow(privateSchoolTogglesEl, {
         id: "private-schools",
         label: "Private schools",
-        layerIds: ["schools-private"],
+        layerIds: ["schools-private", "schools-private-label"],
         swatchColor: PALETTE.privateSchool.fill,
         defaultChecked: false,
       });
@@ -6797,10 +6959,11 @@
    *   "Stone Jr/Sr High School"               → "Stone Jr/Sr HS"
    * Falls back to the full display name when no level keyword is matched.
    */
-  function schoolShortNameFromProps(p) {
-    if (!p) return "";
-    var full = schoolDisplayNameFromProps(p) || "";
-    var out = full
+  /** Abbreviates the trailing school-level phrase of an already-formatted
+   *  display name ("Golfview Elementary School" → "Golfview ES"). */
+  function shortenSchoolDisplayName(full) {
+    var s = String(full || "");
+    var out = s
       .replace(/\s+Jr\/Sr\s+High\s+School\.?\s*$/i, " Jr/Sr HS")
       .replace(/\s+Junior\/Senior\s+High\s+School\.?\s*$/i, " Jr/Sr HS")
       .replace(/\s+Jr\.?\/Sr\.?\s+High\s+School\.?\s*$/i, " Jr/Sr HS")
@@ -6811,7 +6974,50 @@
       .replace(/\s+Middle\.?\s*$/i, " MS")
       .replace(/\s+High\.?\s*$/i, " HS")
       .trim();
-    return out || full;
+    return out || s;
+  }
+
+  /**
+   * Manual short-name overrides keyed by MSID (SCHOOLS_ID). Used where the
+   * automatic abbreviation in `shortenSchoolDisplayName` produces an awkward or
+   * overly long label (magnet/"Senior"/named-person schools). Keys are numeric
+   * MSID strings; takes priority over the automatic short name.
+   */
+  var SCHOOL_SHORT_NAME_OVERRIDES = {
+    1041: "Cambridge ES",
+    2161: "McAuliffe ES",
+    6141: "Creel ES",
+    5021: "Freedom 7 ES",
+    1071: "Golfview ES",
+    1141: "Andersen ES",
+    2121: "Turner ES",
+    1151: "Williams ES",
+    4071: "Stevenson ES",
+    6013: "Holland ES",
+    5012: "Roosevelt ES",
+    2011: "Melbourne HS",
+    2021: "Palm Bay Magnet HS",
+    1011: "Rockledge HS",
+    6011: "Satellite HS",
+    141: "Jackson MS",
+    6082: "Hoover MS",
+    52: "Madison MS",
+    1101: "Kennedy MS",
+    3031: "Johnson MS",
+    1081: "McNair MS",
+    2071: "Stone MS",
+    4111: "Jefferson MS",
+  };
+
+  function schoolShortNameFromProps(p) {
+    if (!p) return "";
+    if (p.SCHOOLS_ID != null) {
+      var sid = Number(p.SCHOOLS_ID);
+      if (!isNaN(sid) && SCHOOL_SHORT_NAME_OVERRIDES[sid]) {
+        return SCHOOL_SHORT_NAME_OVERRIDES[sid];
+      }
+    }
+    return shortenSchoolDisplayName(schoolDisplayNameFromProps(p) || "");
   }
 
   /** Short-form school name resolved from an MSID (uses cached schools FC). */
@@ -6866,6 +7072,12 @@
    */
   function eseTableAbbreviatedSchoolName(m) {
     if (!m || !m.school_name) return "";
+    if (m.msid != null) {
+      var ovNum = parseInt(String(m.msid), 10);
+      if (!isNaN(ovNum) && SCHOOL_SHORT_NAME_OVERRIDES[ovNum]) {
+        return SCHOOL_SHORT_NAME_OVERRIDES[ovNum];
+      }
+    }
     var lv0 = String(m.school_level || "").toLowerCase().trim();
     if (lv0 === "middle" && m.msid != null) {
       var midNum = parseInt(String(m.msid), 10);
@@ -7149,15 +7361,46 @@
     return { type: "FeatureCollection", features: outFeatures };
   }
 
+  /** Adds a `_mapLabel` short-name property to each feature for the map label
+   *  symbol layers. `nameFn(props)` returns the school's short display name. */
+  function annotateMapLabels(fc, nameFn) {
+    if (!fc || !fc.features) return fc;
+    fc.features.forEach(function (ft) {
+      if (!ft || !ft.properties) return;
+      try {
+        ft.properties._mapLabel = nameFn(ft.properties) || "";
+      } catch (e) {
+        ft.properties._mapLabel = "";
+      }
+    });
+    return fc;
+  }
+
   function prepareCharterSchoolsMapFc(rawFc) {
-    return enrichCharterFcWithEnrollmentQuintiles(
-      rawFc || { type: "FeatureCollection", features: [] }
+    return annotateMapLabels(
+      enrichCharterFcWithEnrollmentQuintiles(
+        rawFc || { type: "FeatureCollection", features: [] }
+      ),
+      function (p) {
+        return schoolShortNameFromProps(p);
+      }
     );
   }
 
   function preparePrivateSchoolsMapFc(rawFc) {
-    return enrichPrivateSchoolFcWithEnrollmentQuintiles(
-      filterZeroEnrollmentPrivateSchoolsFc(rawFc)
+    return annotateMapLabels(
+      enrichPrivateSchoolFcWithEnrollmentQuintiles(
+        filterZeroEnrollmentPrivateSchoolsFc(rawFc)
+      ),
+      function (p) {
+        var rawName = p && p.School_Nam != null ? String(p.School_Nam) : "";
+        if (!rawName) return "";
+        return shortenSchoolDisplayName(
+          formatSchoolDisplayName(
+            standardCapitalization(expandElemSchoolName(rawName))
+          )
+        );
+      }
     );
   }
 
@@ -7567,8 +7810,37 @@
       bbox = [lon - d, lat - d, lon + d, lat + d];
     }
     if (bbox) {
-      map.fitBounds(bbox, { padding: 56, maxZoom: 15, duration: 750 });
+      map.fitBounds(bbox, {
+        padding: schoolZoomFitPadding(),
+        maxZoom: 15,
+        duration: 750,
+      });
     }
+  }
+
+  /**
+   * Padding for the school auto-zoom fitBounds. Base padding is 56px all around.
+   * When the Map Layers menu is OPEN (not collapsed), reserve extra padding on
+   * the right equal to the menu's footprint so the assignment boundary is
+   * centered in the visible area between the left edge of the map and the left
+   * edge of the menu (instead of being centered under the menu).
+   */
+  function schoolZoomFitPadding() {
+    var pad = { top: 56, bottom: 56, left: 56, right: 56 };
+    try {
+      var toolbar = document.getElementById("toolbar");
+      if (toolbar && !toolbar.classList.contains("toolbar--collapsed")) {
+        var rect = toolbar.getBoundingClientRect();
+        if (rect && rect.width > 0) {
+          /* Menu sits 12px from the map's right edge; add a 12px buffer so the
+             boundary doesn't crowd the menu's left edge. */
+          pad.right = Math.round(rect.width) + 24;
+        }
+      }
+    } catch (ep) {
+      /* ignore — fall back to symmetric padding */
+    }
+    return pad;
   }
 
   function clearSelectedSchoolHighlight() {
@@ -10928,11 +11200,9 @@
       }
       elKpiCap.textContent = capScenario;
       elKpiCap.classList.remove("school-details-placeholder");
-      if (kpi.scenarioCaptureCountsTitle) {
-        elKpiCap.setAttribute("title", kpi.scenarioCaptureCountsTitle);
-      } else {
-        elKpiCap.removeAttribute("title");
-      }
+      /* Tooltip for the assignment/capture percentages is intentionally
+         disabled in the Enrollment Planning view. */
+      elKpiCap.removeAttribute("title");
     }
   }
 
@@ -14368,7 +14638,18 @@
    * @param {Object<string, *>} geometryByHexKey
    * @returns {Object<string, GeoJSON.Polygon>} hexKey -> filler polygon
    */
-  function buildEmptyHexGeometryMesh(geometryByHexKey) {
+  /**
+   * @param {Object<string,Object>} geometryByHexKey - student-residence hex geometries (define grid + footprint).
+   * @param {Object<string,Object>} [extraOccupiedGeometryByKey] - additional real hexes (e.g. homeschool
+   *   fallback) whose cells must be treated as occupied so filler hexes are NOT generated on top of them.
+   *   Without this, fillers overlap homeschool hexes (double fill-opacity → darker, and the stacked
+   *   feature can't be fully erased).
+   * @param {Array<Object>} [assignmentBoundaryFeatures] - ES/MS/HS assignment polygon features. When
+   *   provided, the mesh fills EVERY grid cell whose centroid lies inside any assignment boundary
+   *   (closing interior "swiss-cheese" holes with no students), with no depth limit inside boundaries.
+   *   Cells outside all boundaries are limited to a small outward halo (they're non-selectable anyway).
+   */
+  function buildEmptyHexGeometryMesh(geometryByHexKey, extraOccupiedGeometryByKey, assignmentBoundaryFeatures) {
     var out = Object.create(null);
     if (!geometryByHexKey) return out;
     /* 1. Find a usable sample hex (6 distinct vertices). */
@@ -14454,15 +14735,76 @@
       addOccupiedAt(c[0], c[1]);
       seeds.push([c[0], c[1]]);
     }
+    /* Also mark non-student real hexes (homeschool fallback) as occupied so we
+       never spawn a filler hex on top of them. They join the BFS frontier too,
+       so the mesh still grows around the full real footprint. */
+    if (extraOccupiedGeometryByKey) {
+      for (var xk in extraOccupiedGeometryByKey) {
+        if (!Object.prototype.hasOwnProperty.call(extraOccupiedGeometryByKey, xk)) continue;
+        var cx = polygonCentroid(extraOccupiedGeometryByKey[xk]);
+        if (!cx) continue;
+        if (isOccupiedAt(cx[0], cx[1])) continue;
+        addOccupiedAt(cx[0], cx[1]);
+        seeds.push([cx[0], cx[1]]);
+      }
+    }
     if (!seeds.length) return out;
-    /* 5. BFS expansion. Each iteration adds an "outward ring" of filler hexes
-       around the existing footprint. Holes inside the data are filled when
-       the BFS rings from both sides meet. */
-    var MAX_DEPTH = 3;
-    var MAX_EMPTY = 25000;
+    /* 4b. Optional assignment-boundary containment test (with per-polygon bbox
+       prefilter for speed). When available, the BFS fills ALL cells inside any
+       boundary so interior holes close; outside cells get only a small halo. */
+    var boundaryTest = null;
+    if (
+      assignmentBoundaryFeatures &&
+      assignmentBoundaryFeatures.length &&
+      typeof turf !== "undefined" &&
+      turf &&
+      typeof turf.point === "function" &&
+      typeof turf.booleanPointInPolygon === "function"
+    ) {
+      var bpolys = [];
+      for (var bi = 0; bi < assignmentBoundaryFeatures.length; bi++) {
+        var bft = assignmentBoundaryFeatures[bi];
+        if (!bft || !bft.geometry || !bft.geometry.coordinates) continue;
+        var bb = [Infinity, Infinity, -Infinity, -Infinity];
+        (function scan(a) {
+          if (typeof a[0] === "number") {
+            if (a[0] < bb[0]) bb[0] = a[0];
+            if (a[1] < bb[1]) bb[1] = a[1];
+            if (a[0] > bb[2]) bb[2] = a[0];
+            if (a[1] > bb[3]) bb[3] = a[1];
+            return;
+          }
+          for (var z = 0; z < a.length; z++) scan(a[z]);
+        })(bft.geometry.coordinates);
+        if (isFinite(bb[0])) bpolys.push({ ft: bft, bb: bb });
+      }
+      if (bpolys.length) {
+        boundaryTest = function (x, y) {
+          for (var i = 0; i < bpolys.length; i++) {
+            var b = bpolys[i].bb;
+            if (x < b[0] || x > b[2] || y < b[1] || y > b[3]) continue;
+            try {
+              if (turf.booleanPointInPolygon(turf.point([x, y]), bpolys[i].ft)) {
+                return true;
+              }
+            } catch (eBt) {
+              /* skip malformed polygon */
+            }
+          }
+          return false;
+        };
+      }
+    }
+    /* 5. BFS expansion from the real footprint. Cells inside an assignment
+       boundary are always filled (no depth cap → interior holes close). Cells
+       outside all boundaries (or when no boundary info is available) are limited
+       to a small outward halo for a clean edge — they're non-selectable anyway. */
+    var HALO_DEPTH = 3;
+    var MAX_DEPTH_SAFETY = 800;
+    var MAX_EMPTY = 100000;
     var fillerHexes = []; /* [[x, y], ...] */
     var frontier = seeds;
-    for (var depth = 1; depth <= MAX_DEPTH; depth++) {
+    for (var depth = 1; depth <= MAX_DEPTH_SAFETY; depth++) {
       var nextFrontier = [];
       for (var fi = 0; fi < frontier.length; fi++) {
         var fx = frontier[fi][0];
@@ -14471,6 +14813,8 @@
           var nx = fx + neighborOffsets[oi][0];
           var ny = fy + neighborOffsets[oi][1];
           if (isOccupiedAt(nx, ny)) continue;
+          var insideB = boundaryTest ? boundaryTest(nx, ny) : depth <= HALO_DEPTH;
+          if (!insideB && depth > HALO_DEPTH) continue;
           addOccupiedAt(nx, ny);
           fillerHexes.push([nx, ny]);
           nextFrontier.push([nx, ny]);
@@ -16275,6 +16619,40 @@
         });
       })(tabs[bi].id);
     }
+
+    /* Consume any pending navigation requested from the landing-page "explore"
+       links (stored in sessionStorage by the login gate). Lets a link like
+       "Boundary Sandbox" open the dashboard straight to that view. */
+    window.__applyPendingDashboardNav = function () {
+      var raw = null;
+      try {
+        raw = sessionStorage.getItem("brevardK8PendingNav");
+      } catch (e) {
+        raw = null;
+      }
+      if (!raw) return;
+      try {
+        sessionStorage.removeItem("brevardK8PendingNav");
+      } catch (e) {
+        /* ignore */
+      }
+      var nav = null;
+      try {
+        nav = JSON.parse(raw);
+      } catch (e) {
+        nav = null;
+      }
+      if (!nav || !nav.page) return;
+      setPage(nav.page);
+      if (nav.page === "scenario" && nav.subtab) {
+        setScenarioSubtab(nav.subtab);
+      }
+    };
+    try {
+      window.__applyPendingDashboardNav();
+    } catch (e) {
+      /* ignore */
+    }
   })();
 
   var FEEDBACK_K8_FACTORS = [
@@ -16790,6 +17168,32 @@
     }
   })();
 
+  /* Keep each "How to use" summary's parenthetical hint in sync with its
+     open/closed state: "(click to collapse)" when open, "(click to expand)" when closed. */
+  (function setupHowtoHints() {
+    function syncOne(details) {
+      var hint = details.querySelector(".panel-howto__hint");
+      if (!hint) return;
+      hint.textContent = details.open ? "(click to collapse)" : "(click to expand)";
+    }
+    function init() {
+      var all = document.querySelectorAll("details.panel-howto");
+      for (var i = 0; i < all.length; i++) {
+        (function (d) {
+          syncOne(d);
+          d.addEventListener("toggle", function () {
+            syncOne(d);
+          });
+        })(all[i]);
+      }
+    }
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", init);
+    } else {
+      init();
+    }
+  })();
+
   /* The standalone #sandbox-base-school dropdown was removed in favor of per-boundary
      base-school selects rendered inside renderSandboxBoundariesPanel(). The per-row
      selects wire their own change handler. */
@@ -16983,9 +17387,13 @@
    *   is decoded and applied to the matching sub-tab.
    * ========================================================================= */
 
-  /* Placeholder address; swap to the real district planning address before
-     deploying to production. */
-  var SHARE_DISTRICT_EMAIL = "district-planning@example.org";
+  /* Project team recipients CC'd when "Also share with the Project Team" is checked. */
+  var SHARE_PROJECT_TEAM_EMAILS = [
+    "attendanceboundarychange@brevardschools.org",
+    "k12strategies@perkinseastman.com",
+  ];
+  /* Comma-joined for the mailto cc field (no space — safest across email clients). */
+  var SHARE_PROJECT_TEAM_CC = SHARE_PROJECT_TEAM_EMAILS.join(",");
   var SHARE_HASH_KEY = "share";
   /* Hard cap on the rendered email body so the resulting mailto: URL stays
      under common email-client limits (Outlook for Windows is ~2000 chars). */
@@ -17540,7 +17948,7 @@
     if (titleEl && !titleEl.value.trim()) {
       titleEl.value = summary.defaultTitle;
     }
-    if (districtSpan) districtSpan.textContent = "(" + SHARE_DISTRICT_EMAIL + ")";
+    if (districtSpan) districtSpan.textContent = "(" + SHARE_PROJECT_TEAM_EMAILS.join(", ") + ")";
     if (helperEl) {
       helperEl.textContent = which === "sandbox"
         ? "Email a summary of your current Boundary Sandbox setup. Your default email client will open with the message pre-filled — you click Send. Attach the downloaded PDF for a richer summary."
@@ -17583,9 +17991,9 @@
     var districtEl = document.getElementById("share-scenario-district-input");
     var commentsEl = document.getElementById("share-scenario-comments-input");
     var to = recipientEl ? recipientEl.value.trim() : "";
-    var cc = districtEl && districtEl.checked ? SHARE_DISTRICT_EMAIL : "";
+    var cc = districtEl && districtEl.checked ? SHARE_PROJECT_TEAM_CC : "";
     if (!to && !cc) {
-      shareStatus("Add a recipient email, or check 'share with district planning', to send.", "error");
+      shareStatus("Add a recipient email, or check 'Also Share with the Project Team', to send.", "error");
       if (recipientEl) recipientEl.focus();
       return;
     }

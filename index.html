@@ -72,14 +72,22 @@
             src="assets/brevard-public-schools.png"
             alt="Brevard Public Schools"
           />
-          <h1 class="login-gate__title welcome-title">
-            <span class="login-gate__title-line welcome-title__line--district"
-              >Welcome to the Brevard County</span
-            >
-            <span class="login-gate__title-line login-gate__title-line--product welcome-title__line--product"
-              >District Exploration Dashboard!</span
-            >
-          </h1>
+          <div class="welcome-header__text">
+            <h1 class="login-gate__title welcome-title">
+              <span class="login-gate__title-line welcome-title__line--district"
+                >Welcome to the Brevard Public Schools</span
+              >
+              <span class="login-gate__title-line login-gate__title-line--product welcome-title__line--product"
+                >District Exploration Dashboard!</span
+              >
+            </h1>
+            <p class="welcome-subtitle">
+              The dashboard lets you learn about
+              <strong>existing conditions</strong> at every school,
+              <strong>test future scenarios</strong>, and
+              <strong>visualize these layers on an interactive district map</strong>.
+            </p>
+          </div>
         </header>
 
         <div class="welcome-hero">
@@ -98,26 +106,29 @@
               Schools has undertaken an analysis of school enrollment and
               demographic patterns that will allow the District to make
               <strong>strategic decisions</strong> to use facility and
-              financial resources cost-effectively.
+              financial resources as effectively as possible.
             </p>
             <p class="welcome-body">
               As an initial step in this process, the District has engaged
               Perkins Eastman to develop an interactive web tool to display and
-              analyze enrollment and demographic data. The dashboard lets you
-              learn about <strong>existing conditions</strong> at every school,
-              <strong>test future scenarios</strong>, and
-              <strong>visualize these layers on an interactive district map</strong>.
-              You are invited to explore the tool, review the data, and build
-              scenarios that could more efficiently utilize school facilities.
+              analyze enrollment and demographic data. You are invited to
+              explore the tool, review the data, and build scenarios that could
+              more efficiently utilize school facilities.
             </p>
             <p class="welcome-excitement welcome-excitement--callout">
               You are also invited to take a
-              <strong>brief survey about educational preferences</strong> that
-              will help shape the future of school facilities in Brevard. The
+              <a
+                class="welcome-survey-link"
+                href="https://docs.google.com/forms/d/e/1FAIpQLSczqbsV7tOwe8UVmXN50WWDmG-xpwE8g59dSCoKxprns9IUyA/viewform"
+                target="_blank"
+                rel="noopener noreferrer"
+                ><strong>brief survey about educational preferences</strong></a
+              >
+              that will help shape the future of school facilities in Brevard.
+              The
               web tool and the survey will be open through
-              <strong>[DATE TBD]</strong>, after which Perkins Eastman and
-              District staff will compile the data and present the results to
-              the community.
+              <strong>Fall 2026</strong>, after which the project team will
+              compile the data and present the results to the community.
             </p>
           </div>
 
@@ -154,6 +165,67 @@
             >
               Watch tutorial (coming soon)
             </a>
+
+            <div class="welcome-explore" aria-label="Ways to explore the dashboard">
+              <h3 class="welcome-explore__title">Explore at your own pace</h3>
+              <p class="welcome-explore__intro">
+                Dig deep into district-wide data, or just look at your own
+                school &mdash; it&rsquo;s up to you. There&rsquo;s no right or
+                wrong way to use this dashboard; these are simply tools to
+                explore what interests you.
+              </p>
+              <ul class="welcome-explore__list">
+                <li class="welcome-explore__item">
+                  <span class="welcome-explore__icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <circle cx="11" cy="11" r="7"></circle>
+                      <line x1="16.5" y1="16.5" x2="21" y2="21"></line>
+                    </svg>
+                  </span>
+                  <span class="welcome-explore__text">
+                    See what&rsquo;s happening at your school today in
+                    <button type="button" class="welcome-explore__link" data-nav-page="existing">Existing Conditions</button>.
+                  </span>
+                </li>
+                <li class="welcome-explore__item">
+                  <span class="welcome-explore__icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <g transform="translate(0,24) scale(1,-1)">
+                        <path d="M5 3v4a4 4 0 0 0 4 4h6a4 4 0 0 1 4 4v4"></path>
+                        <polyline points="16 17 19 20 22 17"></polyline>
+                      </g>
+                    </svg>
+                  </span>
+                  <span class="welcome-explore__text">
+                    Test merging nearby schools or grade levels in
+                    <button type="button" class="welcome-explore__link" data-nav-page="scenario" data-nav-subtab="scenario">Enrollment Planning</button>.
+                  </span>
+                </li>
+                <li class="welcome-explore__item">
+                  <span class="welcome-explore__icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M12 20h9"></path>
+                      <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"></path>
+                    </svg>
+                  </span>
+                  <span class="welcome-explore__text">
+                    Customize your own attendance boundaries in the
+                    <button type="button" class="welcome-explore__link" data-nav-page="scenario" data-nav-subtab="sandbox">Boundary Sandbox</button>.
+                  </span>
+                </li>
+                <li class="welcome-explore__item">
+                  <span class="welcome-explore__icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M21 11.5a8.5 8.5 0 0 1-12.3 7.6L3 21l1.9-5.7A8.5 8.5 0 1 1 21 11.5z"></path>
+                    </svg>
+                  </span>
+                  <span class="welcome-explore__text">
+                    However you explore, tell us what you think in
+                    <button type="button" class="welcome-explore__link" data-nav-page="feedback">Share your Feedback</button>.
+                  </span>
+                </li>
+              </ul>
+            </div>
           </div>
         </div>
 
@@ -163,6 +235,11 @@
             <p class="welcome-auth-hint">
               Enter the dashboard password to continue. This password gate will
               be removed once publicized.
+            </p>
+            <p class="welcome-device-note" role="note">
+              <strong>For the best experience,</strong> use a desktop, laptop, or
+              tablet. This dashboard is not well-suited to smartphones or other
+              small mobile devices.
             </p>
             <form id="login-form" class="login-gate__form welcome-form" novalidate>
               <label class="visually-hidden" for="login-password">Password</label>
@@ -292,26 +369,27 @@
           role="tabpanel"
           aria-labelledby="sidebar-brand-main sidebar-view-title"
         >
-          <section
+          <details
             class="panel-howto"
             aria-label="Existing Conditions instructions"
+            open
           >
-            <h2 class="panel-howto__title">How to use</h2>
+            <summary class="panel-howto__title">How to use<span class="panel-howto__hint">(click to collapse)</span></summary>
             <ul class="panel-howto__list">
               <li>
                 See today’s state of each school: enrollment, capacity, utilization,
                 demographics, and where its students come from.
               </li>
               <li>
-                Pick a school from the dropdown to load its profile and center the map on
-                its boundary and student residences.
+                Pick a school from the dropdown below to load its profile and center the
+                school location on the map.
               </li>
               <li>
-                Toggle map layers (boundaries, travel sheds, residence density, parcels,
-                charter and private schools) to compare context across the district.
+                In the map menu, toggle layers on or off (school locations, assignment
+                boundaries, travel sheds, and more) to compare context across the district.
               </li>
             </ul>
-          </section>
+          </details>
 
           <div class="dashboard-controls">
             <label class="visually-hidden" for="school-select">Select a school</label>
@@ -422,7 +500,7 @@
                   Choice School<button
                     type="button"
                     class="info-tip"
-                    title="Of grade-eligible students who live within this attendance boundary, the share who attend a public choice school (e.g., a magnet or specialty program)."
+                    title="Of grade-eligible students who live within this attendance boundary, the share who attend a public choice school."
                     aria-label="More info: Choice School capture rate"
                   >?</button>
                 </p>
@@ -596,7 +674,7 @@
               type="button"
               id="scenario-view-tutorial-btn"
               class="scenario-view-tutorial-btn"
-              title="Open a video tutorial for this page (coming soon)"
+              title="Watch a video guide for this page (coming soon)."
               aria-label="View video tutorial for this page (placeholder)"
             >
               View Video Tutorial for this Page
@@ -605,7 +683,7 @@
               type="button"
               id="scenario-subtab-reset-btn"
               class="scenario-subtab-reset-btn"
-              title="Reset the active sub-tab to its starting state"
+              title="Clear this tab and start over."
             >
               Reset scenario
             </button>
@@ -613,7 +691,7 @@
               type="button"
               id="scenario-save-share-btn"
               class="scenario-save-share-btn"
-              title="Save a summary of the active scenario and share it by email"
+              title="Save a summary of your scenario and send it by email."
             >
               Save and Share Scenario
             </button>
@@ -625,34 +703,47 @@
             role="tabpanel"
             aria-labelledby="scenario-subtab-tab-scenario"
           >
-          <section
+          <details
             class="panel-howto"
             aria-label="Enrollment Planning instructions"
+            open
           >
-            <h2 class="panel-howto__title">How to use</h2>
+            <summary class="panel-howto__title">How to use<span class="panel-howto__hint">(click to collapse)</span></summary>
             <ul class="panel-howto__list">
               <li>
-                Pick a <strong>base receiving school</strong> from the dropdown to load its
-                profile and the ten closest schools that could be consolidated with it.
+                This page allows you to explore different ways schools could be combined,
+                grade levels could be redistributed, or school boundaries could be changed.
               </li>
               <li>
-                Check additional schools to combine them with the base, and turn on or off
-                specific grade levels at each non-base school. Grade levels served by the
-                base school are always included for the base school.
+                Each school is designed to fit a certain number of students
+                (<strong>capacity</strong>), so these changes could balance the total number
+                of students at each school (<strong>enrollment</strong>) to make sure there
+                are the right number of students for the number of available seats
+                (<strong>utilization</strong>).
               </li>
               <li>
-                Turn on <strong>Limit to existing feeder chains</strong> to show only
-                schools that today send students to the base school (or get students
-                from it). With this checkbox on, you can also turn on <strong>Complete merger</strong>
-                to count 100% of each feeder school's students at the base school, instead of
-                only the share that normally moves up to the base school today.
+                Pick a base school from the dropdown below to load its profile and nearby
+                schools which could be consolidated with it.
               </li>
               <li>
-                The combined school's utilization is calculated against the
-                <strong>factored capacity of the base receiving school</strong>.
+                Check these nearby schools on or off (either the full school, or just the
+                grade levels you choose) to see what would happen to enrollment and
+                utilization if these students attended the base school instead.
+              </li>
+              <li>
+                Turn on <strong>Limit to existing feeder chains</strong> to only show the
+                schools that already send students to the base school or receive students
+                from it.
+              </li>
+              <li>
+                Scroll down to view the demographics of this merged school scenario. Explore
+                student locations and travel distances on the map.
+              </li>
+              <li>
+                Use the buttons above to reset or save and share your scenario.
               </li>
             </ul>
-          </section>
+          </details>
 
           <div class="dashboard-controls">
             <label class="visually-hidden" for="scenario-school-select">Select a base receiving school</label>
@@ -689,25 +780,25 @@
             <div class="scenario-feeder-chain-row">
               <label class="scenario-feeder-chain-label" for="scenario-feeder-chain-only">
                 <input type="checkbox" id="scenario-feeder-chain-only" />
-                Limit consolidation to existing feeder chains
+                Limit to Existing Feeder Chains
               </label>
               <button
                 type="button"
                 class="info-tip"
-                title="When ON, the candidate-schools list is restricted to schools that share an existing feeder relationship with the base school. The 'Complete merger' option becomes available because the historical advancement share is well-defined in this mode."
-                aria-label="More info: Limit consolidation to existing feeder chains"
+                title="When on, the list only shows schools that already send students to the base school or receive students from it. This also lets you turn on Complete Merger."
+                aria-label="More info: Limit to Existing Feeder Chains"
               >?</button>
             </div>
             <div class="scenario-merger-control" id="scenario-merger-control" hidden>
               <label class="scenario-merger-label" for="scenario-complete-merger">
                 <input type="checkbox" id="scenario-complete-merger" />
-                Complete merger (100% of each contributing school’s enrollment)
+                Complete Merger (100% of each feeder school’s enrollment)
               </label>
               <button
                 type="button"
                 class="info-tip"
-                title="When checked, the scenario assumes 100% of students from every contributing school would move to the combined school. Unchecked uses each contributing school's historical advancement share into the base. Only available when 'Limit consolidation to existing feeder chains' is on."
-                aria-label="More info: Complete merger"
+                title="When on, all students from each feeder school move to the combined school. When off, only the share of students who normally move up to the base school today are counted. You can only use this when Limit to Existing Feeder Chains is on."
+                aria-label="More info: Complete Merger"
               >?</button>
             </div>
           </div>
@@ -719,7 +810,7 @@
               <span id="scenario-enrollment-chart-heading">Merged enrollment over time (2025-26 onward)</span><button
                 type="button"
                 class="info-tip"
-                title="Projected enrollment for the combined school, starting in 2025-26. Adds the selected base school's existing students to the contributing schools' enrollments (subject to grade toggles and complete-merger settings)."
+                title="The number of students the combined school is expected to have each year, starting in 2025-26. It adds the base school's students to the students from the schools you check, based on the grades and merger options you pick."
                 aria-label="More info: Merged enrollment over time"
               >?</button>
             </h2>
@@ -736,7 +827,7 @@
                   Enrollment by Grade<button
                     type="button"
                     class="info-tip"
-                    title="Estimated enrollment by grade for the combined school in the highlighted school year. Distributes each contributing school's enrollment across its served grades (using student residence data where available, otherwise evenly), then applies the scenario's grade toggles and merger settings. Hover or click a bar in the chart to view a different year."
+                    title="The number of students in each grade at the combined school for the highlighted year. It spreads each school's students across the grades it serves, then applies your grade and merger choices. Hover or click a bar in the chart to see a different year."
                     aria-label="More info: enrollment by grade"
                   >?</button>
                 </h3>
@@ -759,7 +850,7 @@
                 <span id="scenario-feeder-heading-label">Closest Eligible Schools</span><button
                   type="button"
                   class="info-tip"
-                  title="By default, up to 10 closest schools whose grade bands can adjacently combine with the base school: ES↔ES/MS/Jr-Sr; MS↔any; HS↔HS/MS/Jr-Sr; Jr/Sr↔any. When 'Limit to existing feeder chains' is on, the list is restricted to schools that share a feeder relationship with the base. Toggle the checkbox to include/exclude a school, and toggle grade-level chips per school to control which grades attend the combined school."
+                  title="The nearby schools that could join the base school. By default it shows up to 10 close schools whose grade levels fit with the base school. Turn on Limit to Existing Feeder Chains to show only schools that already share students with the base school. Check a school to add it, and use the grade boxes to choose which grades attend the combined school."
                   aria-label="More info: Contributing schools"
                 >?</button>
               </span>
@@ -767,36 +858,36 @@
                 <span
                   class="scenario-feeder-grade-heading"
                   id="scenario-feeder-grade-heading"
-                  title="Florida Department of Education 2025 school grade (A-F) based on academic performance."
+                  title="The school's 2025 grade (A-F) from the Florida Department of Education, based on how students performed."
                 >
                   2025 Grade<button
                     type="button"
                     class="info-tip"
-                    title="Florida Department of Education's 2025 school grade (A-F) measuring academic performance. Schools without a 2025 grade (e.g., charter, alternative, or new schools) show N/A."
+                    title="The school's 2025 grade (A-F) from the Florida Department of Education, based on how students performed. Schools without a 2025 grade, like charter, alternative, or new schools, show N/A."
                     aria-label="More info: 2025 Grade"
                   >?</button>
                 </span>
                 <span
                   class="scenario-feeder-remaining-heading"
                   id="scenario-feeder-remaining-heading"
-                  title="Count of students remaining at their original feeder school under this consolidation scenario."
+                  title="How many students would still attend each feeder school after some move to the combined school."
                 >
                   Remaining Feeder School Enrollment<button
                     type="button"
                     class="info-tip"
-                    title="How many students would still attend each feeder school after some or all of its students move to the combined school under this scenario."
+                    title="How many students would still attend each feeder school after some or all of its students move to the combined school."
                     aria-label="More info: Remaining feeder school enrollment"
                   >?</button>
                 </span>
                 <span
                   class="scenario-feeder-util-heading"
                   id="scenario-feeder-util-heading"
-                  title="2025-26 utilization for the school, and the utilization if Remaining Feeder School Enrollment were the only enrollment against that school’s factored capacity."
+                  title="How full each feeder school would be after this scenario compared to today."
                 >
                   Change in Utilization<button
                     type="button"
                     class="info-tip"
-                    title="How full each feeder elementary school would be after this scenario compared to today. Above 100% means more students than seats; below 100% means room to spare."
+                    title="How full each feeder school would be after this scenario compared to today. Above 100% means more students than seats; below 100% means room to spare."
                     aria-label="More info: Change in Utilization"
                   >?</button>
                 </span>
@@ -811,7 +902,7 @@
                 Race and Ethnicity (merged)<button
                   type="button"
                   class="info-tip"
-                  title="The mix of student backgrounds at the combined K-8 school under this scenario, by race and ethnicity."
+                  title="The mix of student backgrounds at this school, by race and ethnicity."
                   aria-label="More info: Race and Ethnicity (merged)"
                 >?</button>
               </h3>
@@ -828,7 +919,7 @@
                 Free and Reduced Lunch (merged)<button
                   type="button"
                   class="info-tip"
-                  title="The share of students at the combined K-8 school under this scenario who qualify for free or reduced-price meals — a common indicator of family income in the school community."
+                  title="The share of students at this school who qualify for free or reduced-price meals — a common indicator of family income in the school community."
                   aria-label="More info: Free and Reduced Lunch (merged)"
                 >?</button>
               </h3>
@@ -850,38 +941,59 @@
             aria-labelledby="scenario-subtab-tab-sandbox"
             hidden
           >
-          <section
+          <details
             class="panel-howto"
             aria-label="Boundary sandbox instructions"
+            open
           >
-            <h2 class="panel-howto__title">How to use</h2>
+            <summary class="panel-howto__title">How to use<span class="panel-howto__hint">(click to collapse)</span></summary>
             <ol class="panel-howto__list">
               <li>
-                Add up to <strong>5 boundaries</strong>. Each boundary gets its own
-                color and name; pick a row to make it the <strong>active boundary</strong>
-                so that lasso/paintbrush/click operate on it.
+                This page lets you explore how school boundaries could be changed
+                to better align the number of students at each school to the number
+                of available seats (<strong>utilization</strong>). These changes
+                could also shorten how far students travel to school, or match
+                school boundaries better to real neighborhoods.
               </li>
               <li>
-                Optionally pick a <strong>base school</strong> per boundary to pre-fill
-                that boundary with all student residences zoned to that school. Hexes
-                already used by another boundary are skipped only when the two boundaries
-                share an enabled grade on that hex (e.g., a K–6 ES and a 7–8 MS can
-                share the same hex).
+                Add up to <strong>five boundaries</strong>, either starting from a
+                school&rsquo;s existing boundary or starting from scratch. Each
+                boundary gets its own color and title, which you can rename, and you
+                can click on the colors to switch the active school boundary.
               </li>
               <li>
-                Choose a selection tool (lasso or paintbrush) and mode (select or erase).
-                A single click on a hex (without dragging) always toggles that hex on or
-                off in the active boundary, no matter which mode is on. The hex grid is
-                contiguous — you can select hexes even where no students live; those
-                hexes count toward your boundary shape but add zero students to the stats.
+                Choose a <strong>base school</strong> (optional), and/or use the
+                <strong>map tools</strong> below to click and drag areas on the map
+                to add or erase them from your boundary. Each small hexagon is a
+                neighborhood-sized area where one or multiple students live. We group
+                the data this way to protect student privacy.
               </li>
               <li>
-                Stats for the active boundary appear in the sidebar. The
-                <strong>summary table</strong> at the bottom compares grade-level
-                enrollment, capacity, and utilization across all boundaries.
+                Pick which <strong>grade levels</strong> each boundary covers. For
+                example, choose only grades 7 and 8 for a middle school. Boundaries
+                can only overlap on the map if they do not share any of the same
+                grades.
+              </li>
+              <li>
+                Click <strong>&ldquo;+ Add Boundary&rdquo;</strong> to start the next
+                one, up to five schools total. You can go back to an earlier boundary
+                at any time. Use <strong>&ldquo;Clear active boundary&rdquo;</strong>
+                to reset your selection, or use <strong>&ldquo;Reset scenario&rdquo;</strong>
+                (above) to start your whole map over.
+              </li>
+              <li>
+                Statistics for the active boundary are shown below. The
+                <strong>summary table</strong> at the bottom of the page compares
+                enrollment, seat capacity, and utilization across all of your
+                boundaries.
+              </li>
+              <li>
+                Click <strong>&ldquo;Save and Share Scenario&rdquo;</strong> to email
+                a PDF, a short summary, and a link to your work &mdash; to yourself
+                and/or to the project team.
               </li>
             </ol>
-          </section>
+          </details>
 
           <div class="sandbox-controls">
             <fieldset class="sandbox-hex-tool-fieldset" aria-label="Map selection tools">
@@ -964,7 +1076,7 @@
               Boundaries<button
                 type="button"
                 class="info-tip"
-                title="Add up to 5 boundaries. Click a row to make it the active boundary for drawing. Each boundary's color is fixed; you can rename it and optionally pick a base school to pre-fill its hexes. Two boundaries can share the same hex when their enabled grade ranges do not overlap (e.g., a K-6 ES and a 7-8 MS)."
+                title="Add up to 5 boundaries. Click a row to pick the one you are drawing. Each boundary keeps its color, but you can rename it and choose a base school to fill it in. Two boundaries can share the same hexagon only if they do not share any of the same grades (for example, a K-6 elementary and a 7-8 middle school)."
                 aria-label="More info: Boundaries"
               >?</button>
               <span class="sandbox-boundaries-count" id="sandbox-boundaries-count" aria-live="polite"></span>
@@ -1049,7 +1161,14 @@
             </h2>
             <div class="demographics-row demographics-row--sandbox-inner">
               <div class="demographics-chart-card">
-                <h3 class="demographics-chart-title">Race and Ethnicity</h3>
+                <h3 class="demographics-chart-title">
+                  Race and Ethnicity<button
+                    type="button"
+                    class="info-tip"
+                    title="The mix of student backgrounds at this school, by race and ethnicity."
+                    aria-label="More info: Race and Ethnicity"
+                  >?</button>
+                </h3>
                 <div
                   id="sandbox-demographics-ethnicity"
                   class="demographics-chart-body"
@@ -1061,7 +1180,14 @@
               <div
                 class="demographics-chart-card demographics-chart-card--sandbox-lunch"
               >
-                <h3 class="demographics-chart-title">Free and Reduced Lunch</h3>
+                <h3 class="demographics-chart-title">
+                  Free and Reduced Lunch<button
+                    type="button"
+                    class="info-tip"
+                    title="The share of students at this school who qualify for free or reduced-price meals — a common indicator of family income in the school community."
+                    aria-label="More info: Free and Reduced Lunch"
+                  >?</button>
+                </h3>
                 <div
                   id="sandbox-demographics-lunch"
                   class="demographics-chart-body"
@@ -1081,7 +1207,7 @@
               Summary across all boundaries<button
                 type="button"
                 class="info-tip"
-                title="Compares grade-level enrollment, factored capacity, and utilization across every boundary. Factored capacity comes from the base school assigned to each boundary (blank if none). Utilization is total enrollment in the boundary ÷ that capacity."
+                title="Compares enrollment, seat capacity, and how full each boundary is. Seats (factored capacity) come from the base school you pick for each boundary (blank if you do not pick one). Utilization is the number of students in the boundary divided by the number of seats."
                 aria-label="More info: Summary across all boundaries"
               >?</button>
             </h2>
@@ -1495,12 +1621,12 @@
       ></div>
 
       <div class="dashboard-map-wrap">
-        <header class="toolbar" id="toolbar">
+        <header class="toolbar toolbar--collapsed" id="toolbar">
           <button
             type="button"
             class="toolbar-toggle"
             id="toolbar-toggle"
-            aria-expanded="true"
+            aria-expanded="false"
             aria-controls="toolbar-panel"
           >
             <span class="toolbar-toggle-label">Map layers</span>
@@ -1796,6 +1922,7 @@
     <script>
       (function () {
         var AUTH_KEY = "brevardK8DashAuth";
+        var PENDING_NAV_KEY = "brevardK8PendingNav";
         var PASSWORD = "BrevardK8";
         var gate = document.getElementById("login-gate");
         var dash = document.getElementById("dashboard");
@@ -1879,6 +2006,73 @@
           backToDashboardBtn.addEventListener("click", exitWelcomeReview);
         }
 
+        /* Landing-page "explore" links. Stash the requested view so the
+           dashboard opens straight to it. If the user is already authed
+           (e.g. reviewing the welcome page) we go right in; otherwise we
+           nudge them to the password field and app.js applies the pending
+           nav once they enter. */
+        function requestDashboardView(page, subtab) {
+          if (!page) return;
+          try {
+            sessionStorage.setItem(
+              PENDING_NAV_KEY,
+              JSON.stringify({ page: page, subtab: subtab || null })
+            );
+          } catch (e) {
+            /* ignore */
+          }
+          if (sessionStorage.getItem(AUTH_KEY) === "1") {
+            if (gate && !gate.hidden) {
+              exitWelcomeReview();
+            } else if (dash && dash.hidden) {
+              enterDashboard();
+            }
+            loadApp();
+            if (
+              window.__dashboardAppLoaded &&
+              typeof window.__applyPendingDashboardNav === "function"
+            ) {
+              setTimeout(function () {
+                try {
+                  window.__applyPendingDashboardNav();
+                } catch (e) {
+                  /* ignore */
+                }
+              }, 0);
+            }
+          } else {
+            if (input) {
+              try {
+                input.focus();
+              } catch (e) {
+                /* ignore */
+              }
+            }
+            var authCard = document.querySelector(".welcome-section--auth");
+            if (authCard && authCard.scrollIntoView) {
+              try {
+                authCard.scrollIntoView({ behavior: "smooth", block: "center" });
+              } catch (e) {
+                /* ignore */
+              }
+            }
+          }
+        }
+
+        var exploreLinks = document.querySelectorAll(
+          ".welcome-explore__link[data-nav-page]"
+        );
+        for (var ei = 0; ei < exploreLinks.length; ei++) {
+          (function (btn) {
+            btn.addEventListener("click", function () {
+              requestDashboardView(
+                btn.getAttribute("data-nav-page"),
+                btn.getAttribute("data-nav-subtab")
+              );
+            });
+          })(exploreLinks[ei]);
+        }
+
         if (sessionStorage.getItem(AUTH_KEY) === "1") {
           if (gate) gate.hidden = true;
           if (dash) dash.hidden = false;
@@ -1956,7 +2150,7 @@
               class="share-scenario-checkbox-input"
             />
             <span>
-              Also share with district planning
+              Also Share with the Project Team
               <span
                 class="share-scenario-district-email"
                 id="share-scenario-district-email"
