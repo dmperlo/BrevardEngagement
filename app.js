@@ -8921,16 +8921,33 @@
       if (!groups[lv]) groups[lv] = { msids: [], palette: scenarioPaletteForLevel(lv) };
       groups[lv].msids.push(Number(r.msid));
     }
+    /* The base school is drawn with a fixed solid color for its level. Exclude
+       that exact color from the feeder palettes so a same-type feeder never
+       reuses the base school's hex code (the base can now be the same school
+       type as its feeders). */
+    var baseMasterC = baseMsid != null ? masterRow(baseMsid) : null;
+    var baseLevelC =
+      baseMasterC && baseMasterC.school_level
+        ? String(baseMasterC.school_level).trim().toLowerCase()
+        : "elementary";
+    var baseColorC = String(
+      scenarioBaseSolidColorForLevel(baseLevelC) || ""
+    ).toLowerCase();
     var lvKeys = Object.keys(groups);
     for (var gi = 0; gi < lvKeys.length; gi++) {
       var lvk = lvKeys[gi];
       var grp = groups[lvk];
       var pal = grp.palette;
-      var n = pal.length;
+      var palUse = [];
+      for (var pj = 0; pj < pal.length; pj++) {
+        if (String(pal[pj]).toLowerCase() !== baseColorC) palUse.push(pal[pj]);
+      }
+      if (!palUse.length) palUse = pal;
+      var n = palUse.length;
       var k = grp.msids.length;
       for (var mi = 0; mi < k; mi++) {
         var idx = scenarioFeederGreenPaletteIndex(mi, k, n);
-        byMsid[grp.msids[mi]] = { color: pal[idx], level: lvk };
+        byMsid[grp.msids[mi]] = { color: palUse[idx], level: lvk };
       }
     }
     return { byMsid: byMsid, byLevel: groups };
@@ -10902,7 +10919,13 @@
         !isNaN(scenarioMiddleMsid) &&
         scenarioFeederChecked[scenarioMiddleMsid] !== false
       ) {
-        out.push({ msid: scenarioMiddleMsid, weight: 1 });
+        out.push({
+          msid: scenarioMiddleMsid,
+          weight: scenarioGradeInclusionFactorForRow({
+            msid: scenarioMiddleMsid,
+            isScenarioMiddleRow: true,
+          }),
+        });
       }
       return out;
     }
@@ -10911,7 +10934,7 @@
       if (!r.hasEnrollment || r.msid == null) continue;
       if (scenarioFeederChecked[r.msid] === false) continue;
       if (r.isScenarioMiddleRow) {
-        out.push({ msid: r.msid, weight: 1 });
+        out.push({ msid: r.msid, weight: scenarioGradeInclusionFactorForRow(r) });
         continue;
       }
       var gradeFactor = scenarioGradeInclusionFactorForRow(r);
@@ -11219,7 +11242,7 @@
       r.flowProportion != null && !isNaN(r.flowProportion)
         ? r.flowProportion
         : 1;
-    var gradeFactor = r.isScenarioMiddleRow ? 1 : scenarioGradeInclusionFactorForRow(r);
+    var gradeFactor = scenarioGradeInclusionFactorForRow(r);
     var baseAmt = scenarioCompleteMerger
       ? Math.round(enr * gradeFactor)
       : Math.round(enr * p * gradeFactor);
@@ -11445,9 +11468,11 @@
     return out;
   }
 
-  /** True when a grade from `msid` is included in the merged scenario. Base school grades are always on. */
+  /** True when a grade from `msid` is included in the merged scenario. Applies
+   *  to every school, including the base school (grades default to on, but can
+   *  be toggled off). The `isBaseRow` argument is retained for call-site
+   *  compatibility and no longer forces inclusion. */
   function scenarioGradeIncludedForMsid(msid, gradeCanon, isBaseRow) {
-    if (isBaseRow) return true;
     if (msid == null || isNaN(msid) || !gradeCanon) return true;
     var byMs = scenarioGradeCheckedByMsid[msid];
     if (!byMs) return true;
@@ -11486,7 +11511,6 @@
    */
   function scenarioGradeInclusionFactorForRow(r) {
     if (!r || r.msid == null || isNaN(r.msid)) return 1;
-    if (r.isScenarioMiddleRow) return 1;
     var byGrade = scenarioEnrollmentByGradeForMsid(r.msid);
     var gradeKeys = Object.keys(byGrade);
     if (gradeKeys.length) {
@@ -11520,45 +11544,37 @@
     for (var si = 0; si < served.length; si++) servedSet[served[si]] = true;
     var wrap = document.createElement("div");
     wrap.className = "scenario-feeder-grade-chips";
-    var isBase = !!r.isScenarioMiddleRow || Number(r.msid) === Number(baseMsid);
     for (var gi = 0; gi < unionGrades.length; gi++) {
       var gc = unionGrades[gi];
       if (!servedSet[gc]) continue;
       var chip = document.createElement("label");
       chip.className = "scenario-feeder-grade-chip";
-      if (isBase) chip.classList.add("is-locked");
       var inp = document.createElement("input");
       inp.type = "checkbox";
       inp.className = "scenario-feeder-grade-chip-input";
       inp.dataset.msid = String(r.msid);
       inp.dataset.gradeCanon = gc;
-      if (isBase) {
-        inp.checked = true;
-        inp.disabled = true;
-        chip.title = "Base school grades are always included in the merged scenario.";
-      } else {
-        var byMs = scenarioGradeCheckedByMsid[r.msid] || Object.create(null);
-        inp.checked = byMs[gc] !== false;
-        inp.addEventListener("change", function (e) {
-          var tgt = e.target;
-          var ms = Number(tgt && tgt.dataset ? tgt.dataset.msid : NaN);
-          var gcx = tgt && tgt.dataset ? tgt.dataset.gradeCanon : null;
-          if (isNaN(ms) || !gcx) return;
-          if (!scenarioGradeCheckedByMsid[ms]) {
-            scenarioGradeCheckedByMsid[ms] = Object.create(null);
-          }
-          scenarioGradeCheckedByMsid[ms][gcx] = tgt.checked;
-          var chipEl = tgt.closest(".scenario-feeder-grade-chip");
-          if (chipEl) chipEl.classList.toggle("is-off", !tgt.checked);
-          applyScenarioMergedUpdates();
-          updateScenarioFeederRemainingCells();
-        });
-      }
+      var byMs = scenarioGradeCheckedByMsid[r.msid] || Object.create(null);
+      inp.checked = byMs[gc] !== false;
+      inp.addEventListener("change", function (e) {
+        var tgt = e.target;
+        var ms = Number(tgt && tgt.dataset ? tgt.dataset.msid : NaN);
+        var gcx = tgt && tgt.dataset ? tgt.dataset.gradeCanon : null;
+        if (isNaN(ms) || !gcx) return;
+        if (!scenarioGradeCheckedByMsid[ms]) {
+          scenarioGradeCheckedByMsid[ms] = Object.create(null);
+        }
+        scenarioGradeCheckedByMsid[ms][gcx] = tgt.checked;
+        var chipEl = tgt.closest(".scenario-feeder-grade-chip");
+        if (chipEl) chipEl.classList.toggle("is-off", !tgt.checked);
+        applyScenarioMergedUpdates();
+        updateScenarioFeederRemainingCells();
+      });
       var span = document.createElement("span");
       span.textContent = travelShedGradeDisplayLabel(gc);
       chip.appendChild(inp);
       chip.appendChild(span);
-      if (!inp.checked && !isBase) chip.classList.add("is-off");
+      if (!inp.checked) chip.classList.add("is-off");
       wrap.appendChild(chip);
     }
     return wrap.childNodes.length ? wrap : null;
@@ -17879,7 +17895,7 @@
       body.push(url);
     }
     body.push("");
-    body.push("— Sent from the Brevard K-8 Engagement Scenario Dashboard.");
+    body.push("— Sent from the Brevard District Exploration Dashboard.");
     return body.join("\n");
   }
 
