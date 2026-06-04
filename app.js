@@ -698,6 +698,11 @@
   /** @type {{ active: boolean, points: [number, number][]|null }} */
   var BOUNDARY_SANDBOX_LASSO = { active: false, points: null };
 
+  /* Touch "Draw" mode (phones only): when true, one-finger drags draw on the
+     map instead of panning. Toggled by the mobile Pan/Draw control. On desktop
+     this stays false (mouse drawing already works). */
+  var BOUNDARY_SANDBOX_TOUCH_DRAW = false;
+
   /** No-op until setupMapInteractions wires the density tooltip popup. */
   var dismissStudentHexDensityTooltip = function () {};
 
@@ -4552,12 +4557,7 @@
       BOUNDARY_SANDBOX_PAINT.clickKey = null;
       BOUNDARY_SANDBOX_PAINT.isDrag = false;
       needUi = true;
-      try {
-        map.dragPan.enable();
-        map.getCanvas().style.cursor = "";
-      } catch (e0) {
-        /* ignore */
-      }
+      sandboxRestoreDragPan();
     }
     if (BOUNDARY_SANDBOX_LASSO.active) {
       var raw = BOUNDARY_SANDBOX_LASSO.points;
@@ -4565,12 +4565,7 @@
       BOUNDARY_SANDBOX_LASSO.points = null;
       setBoundarySandboxLassoSource({ type: "FeatureCollection", features: [] });
       needUi = true;
-      try {
-        map.dragPan.enable();
-        map.getCanvas().style.cursor = "";
-      } catch (e1) {
-        /* ignore */
-      }
+      sandboxRestoreDragPan();
       if (raw && raw.length >= 3) {
         var closed = closeRingIfNeeded(raw);
         applyLassoToHexSelection(closed);
@@ -4584,6 +4579,37 @@
     if (needUi) {
       updateSandboxSelectedHexCountUi();
     }
+  }
+
+  /* Apply the correct dragPan state for the current context. In touch "Draw"
+     mode (while the Boundary Sandbox is the active view) one-finger panning is
+     disabled so drags draw instead; otherwise panning is enabled. */
+  function sandboxRestoreDragPan() {
+    if (!map || !map.dragPan) return;
+    var drawing = BOUNDARY_SANDBOX_TOUCH_DRAW && isBoundarySandboxViewActive();
+    try {
+      if (drawing) {
+        map.dragPan.disable();
+      } else {
+        map.dragPan.enable();
+      }
+      map.getCanvas().style.cursor = drawing ? "crosshair" : "";
+    } catch (e) {
+      /* ignore */
+    }
+  }
+
+  function setBoundarySandboxTouchDraw(on) {
+    BOUNDARY_SANDBOX_TOUCH_DRAW = !!on;
+    sandboxRestoreDragPan();
+  }
+
+  if (typeof window !== "undefined") {
+    window.__setSandboxTouchDraw = setBoundarySandboxTouchDraw;
+    window.__getSandboxTouchDraw = function () {
+      return BOUNDARY_SANDBOX_TOUCH_DRAW;
+    };
+    window.__sandboxRestoreDragPan = sandboxRestoreDragPan;
   }
 
   function tryBrushDragAtPoint(pixelPoint) {
@@ -14017,11 +14043,17 @@
       }
     }
 
-    map.on("mousedown", function (e) {
+    function beginBoundarySandboxDrawFromEvent(e) {
       if (!isBoundarySandboxViewActive()) {
         return;
       }
-      if (e.originalEvent && e.originalEvent.button !== 0) {
+      /* Mouse: only respond to the primary (left) button. Touch events have no
+         `button` property, so don't reject them here. */
+      if (
+        e.originalEvent &&
+        typeof e.originalEvent.button === "number" &&
+        e.originalEvent.button !== 0
+      ) {
         return;
       }
       try {
@@ -14072,7 +14104,9 @@
           ],
         });
       }
-    });
+    }
+
+    map.on("mousedown", beginBoundarySandboxDrawFromEvent);
     map.on("mousemove", boundarySandboxMapMouseMoveForPaintLasso);
     map.on("mouseup", function () {
       endBoundarySandboxPaintOrLassoFromWindow();
@@ -14080,6 +14114,49 @@
     if (typeof window !== "undefined") {
       window.addEventListener("mouseup", endBoundarySandboxPaintOrLassoFromWindow);
     }
+
+    /* Touch drawing (phones). Only active in "Draw" mode while the Boundary
+       Sandbox view is open; one finger draws, two-finger gestures still zoom.
+       Reuses the same draw logic as the mouse handlers. */
+    function sandboxTouchDrawActive() {
+      return BOUNDARY_SANDBOX_TOUCH_DRAW && isBoundarySandboxViewActive();
+    }
+    function touchCount(e) {
+      if (e && e.originalEvent && e.originalEvent.touches) {
+        return e.originalEvent.touches.length;
+      }
+      if (e && e.points && e.points.length) {
+        return e.points.length;
+      }
+      return 1;
+    }
+    map.on("touchstart", function (e) {
+      if (!sandboxTouchDrawActive()) return;
+      if (touchCount(e) > 1) return;
+      try {
+        if (map.getLayoutProperty("boundary-sandbox-hex-fill", "visibility") !== "visible") {
+          return;
+        }
+      } catch (eTS) {
+        return;
+      }
+      if (e && typeof e.preventDefault === "function") e.preventDefault();
+      beginBoundarySandboxDrawFromEvent(e);
+    });
+    map.on("touchmove", function (e) {
+      if (!BOUNDARY_SANDBOX_PAINT.active && !BOUNDARY_SANDBOX_LASSO.active) return;
+      if (touchCount(e) > 1) return;
+      if (e && typeof e.preventDefault === "function") e.preventDefault();
+      boundarySandboxMapMouseMoveForPaintLasso(e);
+    });
+    map.on("touchend", function () {
+      if (!BOUNDARY_SANDBOX_PAINT.active && !BOUNDARY_SANDBOX_LASSO.active) return;
+      endBoundarySandboxPaintOrLassoFromWindow();
+    });
+    map.on("touchcancel", function () {
+      if (!BOUNDARY_SANDBOX_PAINT.active && !BOUNDARY_SANDBOX_LASSO.active) return;
+      endBoundarySandboxPaintOrLassoFromWindow();
+    });
   }
 
   function escapeHtml(s) {
@@ -16606,6 +16683,50 @@
     sandboxBar.setAttribute("aria-label", "Boundary drawing tools");
     dashboard.appendChild(sandboxBar);
 
+    /* Pan vs. Draw toggle. On touchscreens a one-finger drag normally pans the
+       map, so drawing only works once the user explicitly chooses "Draw"
+       (which disables one-finger panning; pinch-zoom still works). */
+    var panDraw = document.createElement("div");
+    panDraw.className = "mobile-pan-draw";
+    panDraw.setAttribute("role", "radiogroup");
+    panDraw.setAttribute("aria-label", "Touch mode: move the map or draw");
+
+    var panBtn = document.createElement("button");
+    panBtn.type = "button";
+    panBtn.className = "mobile-pan-draw__btn is-active";
+    panBtn.setAttribute("role", "radio");
+    panBtn.setAttribute("aria-checked", "true");
+    panBtn.innerHTML =
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 9V5.5a1.5 1.5 0 0 1 3 0V9m0-1V4.5a1.5 1.5 0 0 1 3 0V9m0-.5V5a1.5 1.5 0 0 1 3 0v4m0-1.5a1.5 1.5 0 0 1 3 0V14a5 5 0 0 1-5 5h-1.5a5 5 0 0 1-4-2l-2.7-3.6a1.5 1.5 0 0 1 2.4-1.8L8 13"/></svg><span>Move map</span>';
+
+    var drawBtn = document.createElement("button");
+    drawBtn.type = "button";
+    drawBtn.className = "mobile-pan-draw__btn";
+    drawBtn.setAttribute("role", "radio");
+    drawBtn.setAttribute("aria-checked", "false");
+    drawBtn.innerHTML =
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14.5 5.5l4 4M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z"/></svg><span>Draw</span>';
+
+    panDraw.appendChild(panBtn);
+    panDraw.appendChild(drawBtn);
+    sandboxBar.appendChild(panDraw);
+
+    function setPanDrawMode(draw) {
+      panBtn.classList.toggle("is-active", !draw);
+      drawBtn.classList.toggle("is-active", draw);
+      panBtn.setAttribute("aria-checked", draw ? "false" : "true");
+      drawBtn.setAttribute("aria-checked", draw ? "true" : "false");
+      if (typeof window.__setSandboxTouchDraw === "function") {
+        window.__setSandboxTouchDraw(draw);
+      }
+    }
+    panBtn.addEventListener("click", function () {
+      setPanDrawMode(false);
+    });
+    drawBtn.addEventListener("click", function () {
+      setPanDrawMode(true);
+    });
+
     var sandboxControls = document.querySelector(".sandbox-controls");
     var sandboxHome = sandboxControls
       ? { parent: sandboxControls.parentNode, next: sandboxControls.nextSibling }
@@ -16862,6 +16983,7 @@
       syncTravelShedLayerFilter();
       syncBoundarySandboxMapLayers();
       if (window.__updateMobileSandboxState) window.__updateMobileSandboxState();
+      if (window.__sandboxRestoreDragPan) window.__sandboxRestoreDragPan();
       requestAnimationFrame(function () {
         if (map && typeof map.resize === "function") map.resize();
       });
@@ -16916,6 +17038,7 @@
         renderSandboxSummaryTable();
       }
       if (window.__updateMobileSandboxState) window.__updateMobileSandboxState();
+      if (window.__sandboxRestoreDragPan) window.__sandboxRestoreDragPan();
       requestAnimationFrame(function () {
         if (map && typeof map.resize === "function") {
           map.resize();

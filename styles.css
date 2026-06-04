@@ -191,8 +191,16 @@ body.dashboard-unlocked {
     height: 64px;
   }
   /* Let the title (and, with it, the subtitle) wrap on narrow screens instead
-     of running off the edge — the desktop layout forces them onto one line. */
+     of running off the edge — the desktop layout forces them onto one line.
+     Higher specificity than the base `.welcome-title { white-space: nowrap }`
+     rule (which is declared later in the file) so the wrap actually wins. */
+  .welcome-header__text .welcome-title,
   .welcome-title {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .welcome-header__text .welcome-title__line--district,
+  .welcome-header__text .welcome-title__line--product {
     white-space: normal;
   }
   .welcome-subtitle {
@@ -5997,6 +6005,56 @@ button.sandbox-school-expand:hover {
   .mobile-sandbox-tools .sandbox-hex-count {
     margin: 0;
     font-size: 0.72rem;
+  }
+
+  /* Pan vs. Draw segmented control at the top of the sandbox tools bar. */
+  .mobile-pan-draw {
+    display: flex;
+    gap: 4px;
+    margin-bottom: 8px;
+    padding: 3px;
+    background: #eef2f7;
+    border: 1px solid #dbe3ec;
+    border-radius: 999px;
+  }
+
+  .mobile-pan-draw__btn {
+    flex: 1 1 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 7px 10px;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: #475569;
+    font: inherit;
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
+  }
+
+  .mobile-pan-draw__btn svg {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+  }
+
+  .mobile-pan-draw__btn.is-active {
+    background: #fff;
+    color: #0f172a;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.16);
+  }
+
+  .mobile-pan-draw__btn:last-child.is-active {
+    color: var(--brand-pe-orange, #ff520d);
+  }
+
+  .mobile-pan-draw__btn:focus-visible {
+    outline: 2px solid #2563eb;
+    outline-offset: 2px;
   }
 
   /* Phones keep the scenario controls wrapping (forced single-line is a
