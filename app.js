@@ -1854,6 +1854,7 @@
       setupSchoolSelection(schoolByMsid);
       setupScenarioSchoolSelection(schoolByMsid, schools);
       initDashboardResizer(map);
+      initMobileDashboard(map);
       clearSelectedSchoolHighlight();
       syncStudentHexLayer();
       renderEnrollmentChart(null);
@@ -2987,6 +2988,7 @@
           setupSchoolSelection(schoolByMsid);
           setupScenarioSchoolSelection(schoolByMsid, schools);
           initDashboardResizer(map);
+          initMobileDashboard(map);
           clearSelectedSchoolHighlight();
           syncStudentHexLayer();
           renderEnrollmentChart(null);
@@ -11762,6 +11764,15 @@
       var metricsWrap = document.createElement("div");
       metricsWrap.className = "scenario-feeder-item-metrics";
 
+      /* Per-row '25-26 enrollment for the mobile two-column layout's left
+         column. Hidden on desktop, where it shows in the name parenthetical. */
+      var enrSpan = document.createElement("span");
+      enrSpan.className = "scenario-feeder-name scenario-feeder-enroll";
+      enrSpan.setAttribute("title", "This school's 2025-26 enrollment.");
+      enrSpan.textContent =
+        pairPP.enr != null ? pairPP.enr.toLocaleString() : "\u2014";
+      metricsWrap.appendChild(enrSpan);
+
       var gradeSpan = document.createElement("span");
       gradeSpan.className = "scenario-feeder-name scenario-feeder-grade";
       gradeSpan.setAttribute(
@@ -16460,6 +16471,288 @@
     });
   }
 
+  /**
+   * Phone-only (smartphone + touch) presentation. The map is full-screen. A
+   * swipe-up bottom sheet exposes ONLY the Map Layers menu. A floating Map/Data
+   * toggle (top-right) switches between the map and a separate full-screen Data
+   * view (the desktop left panel) — the Data view is never part of the sheet,
+   * and the Map Layers menu is never part of the Data view. CSS
+   * (`@media (max-width: 540px) and (pointer: coarse)`) does the layout; this
+   * wires up the sheet, drag-to-expand, the toggle, and toolbar relocation.
+   * Idempotent — safe to call more than once.
+   */
+  function initMobileDashboard(map) {
+    var dashboard = document.getElementById("dashboard");
+    var sidebar = document.getElementById("dashboard-sidebar");
+    if (!dashboard || !sidebar) return;
+    if (dashboard.querySelector(".mobile-layers-sheet")) return;
+
+    /* Dedicated bottom sheet for Map Layers (separate from the data sidebar). */
+    var sheet = document.createElement("div");
+    sheet.className = "mobile-layers-sheet";
+    sheet.setAttribute("aria-label", "Map layers");
+
+    var header = document.createElement("div");
+    header.className = "mobile-drawer-header";
+
+    var handle = document.createElement("button");
+    handle.type = "button";
+    handle.className = "mobile-drawer-handle";
+    handle.setAttribute("aria-label", "Drag, or tap, to open or close the map layers");
+
+    var title = document.createElement("span");
+    title.className = "mobile-drawer-title";
+    title.textContent = "Map Layers";
+
+    header.appendChild(handle);
+    header.appendChild(title);
+    sheet.appendChild(header);
+    dashboard.appendChild(sheet);
+
+    /* Floating Map/Data toggle, top-right, overlaying everything. */
+    var toggle = document.createElement("div");
+    toggle.className = "mobile-view-toggle";
+    toggle.setAttribute("role", "tablist");
+    toggle.setAttribute("aria-label", "Switch between map and data");
+
+    var mapBtn = document.createElement("button");
+    mapBtn.type = "button";
+    mapBtn.className = "mobile-view-toggle__btn mobile-view-toggle__btn--map";
+    mapBtn.setAttribute("role", "tab");
+    mapBtn.textContent = "Map";
+
+    var dataBtn = document.createElement("button");
+    dataBtn.type = "button";
+    dataBtn.className = "mobile-view-toggle__btn mobile-view-toggle__btn--data";
+    dataBtn.setAttribute("role", "tab");
+    dataBtn.textContent = "Data";
+
+    toggle.appendChild(mapBtn);
+    toggle.appendChild(dataBtn);
+    dashboard.appendChild(toggle);
+
+    function nudgeMap() {
+      if (map && typeof map.resize === "function") {
+        requestAnimationFrame(function () {
+          map.resize();
+        });
+      }
+    }
+
+    function syncViewToggle(dataView) {
+      mapBtn.setAttribute("aria-selected", dataView ? "false" : "true");
+      dataBtn.setAttribute("aria-selected", dataView ? "true" : "false");
+    }
+
+    function setDataView(on) {
+      dashboard.classList.toggle("mobile-data-view", !!on);
+      if (on) {
+        dashboard.classList.remove("mobile-map-layers-open");
+        sidebar.scrollTop = 0;
+      }
+      syncViewToggle(!!on);
+      nudgeMap();
+    }
+
+    function setMapLayersOpen(open) {
+      dashboard.classList.remove("mobile-data-view");
+      dashboard.classList.toggle("mobile-map-layers-open", !!open);
+      syncViewToggle(false);
+      if (open) sheet.scrollTop = 0;
+      nudgeMap();
+    }
+    setDataView(false);
+
+    mapBtn.addEventListener("click", function () {
+      setDataView(false);
+      setMapLayersOpen(false);
+    });
+    dataBtn.addEventListener("click", function () {
+      setDataView(true);
+    });
+
+    /* Relocate the map-layers toolbar into the sheet on phones, and restore it
+       to its map-overlay home otherwise (e.g. desktop device-emulation). */
+    var toolbar = document.getElementById("toolbar");
+    var toolbarHome = toolbar
+      ? { parent: toolbar.parentNode, next: toolbar.nextSibling }
+      : null;
+    var mq = window.matchMedia("(max-width: 540px) and (pointer: coarse)");
+
+    function applyToolbarPlacement() {
+      if (!toolbar || !toolbarHome) return;
+      if (mq.matches) {
+        if (toolbar.parentNode !== sheet) {
+          sheet.appendChild(toolbar);
+        }
+      } else if (toolbar.parentNode !== toolbarHome.parent) {
+        if (toolbarHome.next && toolbarHome.next.parentNode === toolbarHome.parent) {
+          toolbarHome.parent.insertBefore(toolbar, toolbarHome.next);
+        } else {
+          toolbarHome.parent.appendChild(toolbar);
+        }
+      }
+      nudgeMap();
+    }
+
+    /* Boundary Sandbox drawing tools: on phones, surface the brush/lasso and
+       select/erase controls in a floating bar at the bottom of the map (above
+       the Map Layers sheet) so they work in the map view. The controls are
+       relocated out of the sandbox data panel on phones and restored on
+       desktop. The bar is only shown while the Boundary Sandbox sub-tab is the
+       active data view (see CSS .mobile-sandbox-active). */
+    var sandboxBar = document.createElement("div");
+    sandboxBar.className = "mobile-sandbox-tools";
+    sandboxBar.setAttribute("aria-label", "Boundary drawing tools");
+    dashboard.appendChild(sandboxBar);
+
+    var sandboxControls = document.querySelector(".sandbox-controls");
+    var sandboxHome = sandboxControls
+      ? { parent: sandboxControls.parentNode, next: sandboxControls.nextSibling }
+      : null;
+
+    function applySandboxControlsPlacement() {
+      if (!sandboxControls || !sandboxHome) return;
+      if (mq.matches) {
+        if (sandboxControls.parentNode !== sandboxBar) {
+          sandboxBar.appendChild(sandboxControls);
+        }
+      } else if (sandboxControls.parentNode !== sandboxHome.parent) {
+        if (sandboxHome.next && sandboxHome.next.parentNode === sandboxHome.parent) {
+          sandboxHome.parent.insertBefore(sandboxControls, sandboxHome.next);
+        } else {
+          sandboxHome.parent.appendChild(sandboxControls);
+        }
+      }
+    }
+
+    function isSandboxSubtabActive() {
+      var pg = document.getElementById("page-scenario");
+      var sb = document.getElementById("scenario-subpanel-sandbox");
+      return !!(pg && !pg.hidden && sb && !sb.hidden);
+    }
+    function updateSandboxToolsState() {
+      dashboard.classList.toggle(
+        "mobile-sandbox-active",
+        isSandboxSubtabActive()
+      );
+    }
+    window.__updateMobileSandboxState = updateSandboxToolsState;
+
+    function applyMobilePlacements() {
+      applyToolbarPlacement();
+      applySandboxControlsPlacement();
+      updateSandboxToolsState();
+    }
+    applyMobilePlacements();
+    if (typeof mq.addEventListener === "function") {
+      mq.addEventListener("change", applyMobilePlacements);
+    } else if (typeof mq.addListener === "function") {
+      mq.addListener(applyMobilePlacements);
+    }
+
+    /* Keep the collapsed peek height matched to the header strip's real height
+       so it sits flush with the bottom edge across devices. */
+    function syncPeek() {
+      if (!header.offsetParent && header.offsetHeight === 0) return;
+      var h = header.getBoundingClientRect().height;
+      if (h > 0) {
+        sheet.style.setProperty("--drawer-peek", Math.round(h) + "px");
+        dashboard.style.setProperty("--drawer-peek", Math.round(h) + "px");
+      }
+    }
+    requestAnimationFrame(syncPeek);
+    window.addEventListener("resize", syncPeek);
+    window.addEventListener("orientationchange", function () {
+      requestAnimationFrame(syncPeek);
+    });
+
+    /* Drag-to-expand/collapse (Google-Maps-style) on the sheet handle. This only
+       opens/closes the Map Layers sheet; the Data view has its own toggle. */
+    var dragging = false;
+    var moved = false;
+    var startY = 0;
+    var startTranslate = 0;
+    var sheetHeight = 0;
+    var peekPx = 56;
+
+    function peekValue() {
+      var v = parseFloat(
+        getComputedStyle(sheet).getPropertyValue("--drawer-peek")
+      );
+      return isNaN(v) ? 56 : v;
+    }
+
+    function onStart(y) {
+      sheetHeight = sheet.getBoundingClientRect().height;
+      peekPx = peekValue();
+      startY = y;
+      moved = false;
+      dragging = true;
+      startTranslate = dashboard.classList.contains("mobile-map-layers-open")
+        ? 0
+        : Math.max(0, sheetHeight - peekPx);
+      dashboard.classList.add("mobile-drawer-dragging");
+    }
+
+    function onMove(y) {
+      if (!dragging) return;
+      var dy = y - startY;
+      if (Math.abs(dy) > 4) moved = true;
+      var t = Math.min(
+        Math.max(0, sheetHeight - peekPx),
+        Math.max(0, startTranslate + dy)
+      );
+      sheet.style.transform = "translateY(" + t + "px)";
+    }
+
+    function onEnd(y) {
+      if (!dragging) return;
+      dragging = false;
+      dashboard.classList.remove("mobile-drawer-dragging");
+      sheet.style.transform = "";
+      var wasOpen = dashboard.classList.contains("mobile-map-layers-open");
+      if (!moved) {
+        setMapLayersOpen(!wasOpen);
+        return;
+      }
+      var dy = y - startY;
+      if (wasOpen) {
+        setMapLayersOpen(dy < sheetHeight * 0.25);
+      } else {
+        setMapLayersOpen(dy < -40);
+      }
+    }
+
+    header.addEventListener(
+      "touchstart",
+      function (e) {
+        onStart(e.touches[0].clientY);
+      },
+      { passive: true }
+    );
+    header.addEventListener(
+      "touchmove",
+      function (e) {
+        if (!dragging) return;
+        e.preventDefault();
+        onMove(e.touches[0].clientY);
+      },
+      { passive: false }
+    );
+    header.addEventListener("touchend", function (e) {
+      onEnd(e.changedTouches[0].clientY);
+    });
+    header.addEventListener("touchcancel", function () {
+      if (!dragging) return;
+      dragging = false;
+      dashboard.classList.remove("mobile-drawer-dragging");
+      sheet.style.transform = "";
+    });
+
+    nudgeMap();
+  }
+
   (function initToolbar() {
     var btn = document.getElementById("toolbar-toggle");
     var toolbar = document.getElementById("toolbar");
@@ -16568,6 +16861,7 @@
       syncStudentHexLayer();
       syncTravelShedLayerFilter();
       syncBoundarySandboxMapLayers();
+      if (window.__updateMobileSandboxState) window.__updateMobileSandboxState();
       requestAnimationFrame(function () {
         if (map && typeof map.resize === "function") map.resize();
       });
@@ -16621,6 +16915,7 @@
         updateSandboxSelectedHexCountUi();
         renderSandboxSummaryTable();
       }
+      if (window.__updateMobileSandboxState) window.__updateMobileSandboxState();
       requestAnimationFrame(function () {
         if (map && typeof map.resize === "function") {
           map.resize();

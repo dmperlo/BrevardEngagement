@@ -190,6 +190,14 @@ body.dashboard-unlocked {
   .welcome-header__logo {
     height: 64px;
   }
+  /* Let the title (and, with it, the subtitle) wrap on narrow screens instead
+     of running off the edge — the desktop layout forces them onto one line. */
+  .welcome-title {
+    white-space: normal;
+  }
+  .welcome-subtitle {
+    white-space: normal;
+  }
 }
 
 /* Two-column hero: descriptive copy on the left, video on the right.
@@ -710,7 +718,7 @@ body.dashboard-unlocked {
   height: 2.75rem;
   padding: 0 14px;
   font: inherit;
-  font-size: 0.8rem;
+  font-size: calc(0.8rem + 1px);
   line-height: 1.2;
   font-weight: 600;
   color: #475569;
@@ -806,7 +814,7 @@ body.dashboard-unlocked {
   margin: 0;
   padding: 0 7px 0 6px;
   font: inherit;
-  font-size: 0.8rem;
+  font-size: calc(0.8rem + 1px);
   line-height: 1.25;
   font-weight: 500;
   text-align: left;
@@ -878,6 +886,7 @@ body.dashboard-unlocked {
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+  line-clamp: 2;
 }
 
 .sidebar-page-panel--feedback {
@@ -1881,28 +1890,75 @@ summary.panel-howto__title:focus-visible {
   flex-shrink: 0;
 }
 
+/* Segmented pill toggles (lasso/paintbrush and select/erase). The radio inputs
+   are kept for state + accessibility but visually hidden; each <label> renders
+   as a connected pill segment with an icon. */
 .sandbox-hex-tool-toggles {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 10px;
+  display: inline-flex;
+  align-items: stretch;
+  gap: 2px;
   margin-top: 2px;
+  padding: 2px;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
 }
 
 .sandbox-hex-tool-option {
+  position: relative;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
+  padding: 5px 12px;
+  border-radius: 999px;
   font-size: 0.78rem;
-  color: #334155;
+  font-weight: 500;
+  color: #475569;
+  white-space: nowrap;
   cursor: pointer;
   user-select: none;
+  transition:
+    background 0.12s ease,
+    color 0.12s ease,
+    box-shadow 0.12s ease;
 }
 
 .sandbox-hex-tool-option input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
   margin: 0;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sandbox-tool-icon {
+  width: 15px;
+  height: 15px;
   flex-shrink: 0;
-  accent-color: #475569;
-  cursor: pointer;
+}
+
+.sandbox-hex-tool-option:hover {
+  color: #0f172a;
+}
+
+.sandbox-hex-tool-option:has(input:checked) {
+  background: #fff;
+  color: #0f172a;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.16);
+}
+
+/* Erase reads as a "destructive" mode, so tint its active segment red. */
+.sandbox-hex-tool-option:has(#sandbox-hex-mode-erase:checked) {
+  color: #b91c1c;
+}
+
+.sandbox-hex-tool-option:has(input:focus-visible) {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
 }
 
 .sandbox-confirm-btn,
@@ -2573,6 +2629,12 @@ button.sandbox-school-expand:hover {
   margin-left: auto;
 }
 
+/* '25-26 enrollment shows in the name parenthetical on desktop; this per-row
+   value is only surfaced in the mobile two-column feeder layout. */
+.scenario-feeder-enroll {
+  display: none;
+}
+
 .scenario-feeder-grade {
   flex: 0 0 auto;
   width: 5.5rem;
@@ -3183,7 +3245,6 @@ button.sandbox-school-expand:hover {
   width: 100%;
   max-width: 100%;
   height: auto;
-  vertical-align: top;
 }
 
 .sankey-link {
@@ -4457,7 +4518,7 @@ button.sandbox-school-expand:hover {
 .scenario-subtab-row {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 10px;
   margin: 0 0 4px;
 }
@@ -4478,7 +4539,8 @@ button.sandbox-school-expand:hover {
   align-self: center;
   margin: 0;
   padding: 6px 12px;
-  font-size: 0.78rem;
+  font-family: inherit;
+  font-size: calc(0.78rem + 1px);
   font-weight: 600;
   color: #475569;
   background: #ffffff;
@@ -4504,7 +4566,8 @@ button.sandbox-school-expand:hover {
   align-self: center;
   margin: 0;
   padding: 6px 14px;
-  font-size: 0.78rem;
+  font-family: inherit;
+  font-size: calc(0.78rem + 1px);
   font-weight: 600;
   color: #ffffff;
   background: #2563eb;
@@ -4526,7 +4589,8 @@ button.sandbox-school-expand:hover {
   align-self: center;
   margin: 0;
   padding: 6px 14px;
-  font-size: 0.78rem;
+  font-family: inherit;
+  font-size: calc(0.78rem + 1px);
   font-weight: 600;
   color: #475569;
   background: #ffffff;
@@ -4916,7 +4980,8 @@ button.sandbox-school-expand:hover {
   border: none;
   background: transparent;
   color: #475569;
-  font-size: 0.84rem;
+  font-family: inherit;
+  font-size: calc(0.84rem + 1px);
   font-weight: 600;
   letter-spacing: 0.01em;
   padding: 7px 16px;
@@ -5522,4 +5587,421 @@ button.sandbox-school-expand:hover {
   font-weight: 700;
   background: transparent;
   color: #0f172a;
+}
+
+/* ===========================================================================
+   Phone-only layout (smartphones with a touch pointer; tablets keep the
+   stacked >=541px layout). The map fills the screen. A swipe-up bottom sheet
+   (.mobile-layers-sheet) exposes ONLY the Map Layers menu. The floating Map/Data
+   toggle (.mobile-view-toggle) switches between the map and a separate
+   full-screen Data view (the desktop left panel) — the Data view is never part
+   of the sheet, and Map Layers is never part of the Data view. These injected
+   elements are hidden everywhere except this phone breakpoint.
+   =========================================================================== */
+.mobile-drawer-header,
+.mobile-view-toggle,
+.mobile-layers-sheet,
+.mobile-sandbox-tools {
+  display: none;
+}
+
+@media (max-width: 540px) and (pointer: coarse) {
+  .dashboard {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    max-height: 100vh;
+    max-height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .dashboard-resizer {
+    display: none !important;
+  }
+
+  /* Map fills the entire viewport. */
+  .dashboard-map-wrap {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    flex: none !important;
+  }
+
+  /* Full-screen Data view (the desktop left panel). Slides up off-screen until
+     the Data pill is selected; carries no sheet handle and no Map Layers menu. */
+  .dashboard-sidebar {
+    position: absolute;
+    inset: 0;
+    width: 100% !important;
+    min-width: 0;
+    height: 100%;
+    max-height: none;
+    flex: none !important;
+    z-index: 6;
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    background: #fff;
+    padding: 12px 16px 24px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    transform: translateY(100%);
+    transition: transform 0.3s cubic-bezier(0.22, 0.61, 0.36, 1);
+    will-change: transform;
+  }
+
+  .dashboard.mobile-data-view .dashboard-sidebar {
+    transform: translateY(0);
+  }
+
+  /* Map Layers bottom sheet: swipe up from the map. Holds only the relocated
+     map-layers menu — collapsed by default with just the handle peeking. */
+  .mobile-layers-sheet {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    max-height: 82vh;
+    max-height: 82dvh;
+    background: #fff;
+    border-top-left-radius: 16px;
+    border-top-right-radius: 16px;
+    box-shadow: 0 -6px 24px rgba(15, 23, 42, 0.2);
+    overflow: hidden;
+    --drawer-peek: 56px;
+    transform: translateY(calc(100% - var(--drawer-peek)));
+    transition: transform 0.3s cubic-bezier(0.22, 0.61, 0.36, 1);
+    will-change: transform;
+  }
+
+  .dashboard.mobile-map-layers-open .mobile-layers-sheet {
+    transform: translateY(0);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* When the Data view is showing, tuck the layers sheet away entirely. */
+  .dashboard.mobile-data-view .mobile-layers-sheet {
+    transform: translateY(100%);
+  }
+
+  .dashboard.mobile-drawer-dragging .mobile-layers-sheet {
+    transition: none;
+  }
+
+  /* Sticky grab handle + label at the top of the sheet. */
+  .mobile-drawer-header {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 10px 12px;
+    background: #fff;
+    border-top-left-radius: 16px;
+    border-top-right-radius: 16px;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: grab;
+  }
+
+  .dashboard.mobile-drawer-dragging .mobile-drawer-header {
+    cursor: grabbing;
+  }
+
+  .mobile-drawer-handle {
+    width: 42px;
+    height: 5px;
+    padding: 0;
+    border: none;
+    border-radius: 999px;
+    background: #cbd5e1;
+    cursor: grab;
+  }
+
+  .mobile-drawer-title {
+    font-size: 0.9rem;
+    font-weight: 700;
+    color: #0f172a;
+  }
+
+  /* Map-layers menu inside the sheet: full-width, no floating chrome. The sheet
+     handle is the open/close affordance, so hide the panel's own toggle and
+     always show its contents. */
+  .mobile-layers-sheet .toolbar {
+    position: static;
+    inset: auto;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    background: #fff;
+    overflow: visible;
+  }
+
+  .mobile-layers-sheet .toolbar-toggle {
+    display: none;
+  }
+
+  .mobile-layers-sheet .toolbar-panel {
+    display: block !important;
+    border-top: none;
+  }
+
+  /* Floating Map/Data toggle in the top-right corner, above everything. */
+  .mobile-view-toggle {
+    display: inline-flex;
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    z-index: 8;
+    padding: 3px;
+    gap: 3px;
+    background: rgba(255, 255, 255, 0.95);
+    border-radius: 999px;
+    box-shadow: 0 2px 12px rgba(15, 23, 42, 0.18);
+  }
+
+  .mobile-view-toggle__btn {
+    padding: 7px 16px;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    font: inherit;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: #475569;
+    cursor: pointer;
+  }
+
+  .mobile-view-toggle__btn[aria-selected="true"] {
+    background: #1d4ed8;
+    color: #fff;
+  }
+
+  /* Data view: the top nav buttons form a 2x2 grid to save room:
+       View Tutorial      | Existing Conditions
+       Scenario Planning  | Share your Feedback
+     `display: contents` flattens the journey wrappers so the tutorial button
+     and the three journey buttons all become cells of one grid, in DOM order. */
+  .sidebar-top-bar__row.sidebar-top-bar__row--switcher {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    align-items: stretch;
+  }
+
+  .page-journey,
+  .page-journey__track,
+  .page-journey__item {
+    display: contents;
+  }
+
+  .page-journey__connector {
+    display: none;
+  }
+
+  .view-tutorial-btn,
+  .page-journey__btn {
+    width: 100%;
+  }
+
+  .page-journey__label {
+    display: block;
+    overflow: visible;
+    white-space: normal;
+  }
+
+  /* Move the "Developed for ... by Perkins Eastman" credits to the top, in line
+     with the floating Map/Data pill and above the page title. The credits stay
+     on a single line; it's fine for the pill to overlap the right of the PE
+     logo (the pill renders above the credits). */
+  .sidebar-top-bar__row--heading {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .sidebar-credits {
+    order: -1;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    align-items: center;
+    margin-left: 0;
+  }
+
+  /* Title + view subtitle flow as normal inline text (the subtitle sits right
+     after the title). `flex: 0 0 auto` overrides the desktop `flex: 1 1 12rem`,
+     whose 12rem basis became a tall HEIGHT once the heading row went vertical —
+     the source of the big empty gap above the nav buttons. */
+  .sidebar-brand-line {
+    display: block;
+    flex: 0 0 auto;
+  }
+
+  .sidebar-brand-view {
+    display: inline;
+  }
+
+  /* Shrink the Perkins Eastman logo by 25% on phones. */
+  .sidebar-credits__logo--pe {
+    height: calc(var(--sidebar-header-asset-height) * 0.75);
+  }
+
+  /* Enrollment-over-time charts: scale to fit the phone width instead of forcing
+     a fixed min-width that triggers a horizontal scrollbar. The SVGs carry a
+     viewBox, so width:100% keeps them readable and proportional. */
+  .enrollment-chart,
+  .scenario-enrollment-chart-wrap {
+    overflow-x: hidden;
+  }
+
+  .enrollment-chart svg,
+  .scenario-enrollment-svg {
+    min-width: 0 !important;
+    width: 100%;
+    height: auto;
+  }
+
+  /* Feeder ("contributing schools") table: two columns per school. The name
+     spans the top; the left column stacks the stats (enrollment, grade,
+     remaining, utilization) with inline labels; the right column holds the
+     grade toggles. Left column is a bit wider (~60/40). */
+  .scenario-feeder-heading-metrics {
+    display: none;
+  }
+
+  .scenario-feeder-item {
+    grid-template-columns: 3fr 2fr;
+    grid-template-areas:
+      "label label"
+      "metrics chips";
+    column-gap: 12px;
+    row-gap: 6px;
+    align-items: start;
+  }
+
+  /* Enrollment moves into the left column, so drop the name parenthetical. */
+  .scenario-feeder-name__paren {
+    display: none;
+  }
+
+  .scenario-feeder-enroll {
+    display: inline;
+  }
+
+  .scenario-feeder-item-metrics {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: flex-start;
+    flex-wrap: nowrap;
+    gap: 2px;
+    margin-left: 0;
+    font-size: 0.78rem;
+  }
+
+  /* Consistent, left-justified font for every stat line (overrides the desktop
+     fixed widths / right alignment / mixed fonts). */
+  .scenario-feeder-item-metrics > span {
+    width: auto;
+    text-align: left;
+    white-space: normal;
+    font-family: "Franklin Gothic Book", "Franklin Gothic", "Libre Franklin",
+      "Arial Narrow", sans-serif;
+    font-weight: 500;
+    font-size: 0.78rem;
+    line-height: 1.35;
+    color: #1f2937;
+  }
+
+  .scenario-feeder-item-metrics > span::before {
+    font-weight: 600;
+    color: #475569;
+  }
+
+  .scenario-feeder-enroll::before {
+    content: "2025-26 enrollment: ";
+  }
+
+  .scenario-feeder-grade::before {
+    content: "2025 grade: ";
+  }
+
+  .scenario-feeder-remaining::before {
+    content: "Remaining: ";
+  }
+
+  .scenario-feeder-util-change::before {
+    content: "Utilization: ";
+  }
+
+  .scenario-feeder-item > .scenario-feeder-grade-chips {
+    justify-self: stretch;
+    align-self: start;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px;
+    padding-left: 0;
+  }
+
+  /* Boundary Sandbox drawing tools: floating bar pinned to the bottom of the
+     map, just above the Map Layers sheet. Shown in the map view ONLY while the
+     Boundary Sandbox sub-tab is the active data view; hidden in the data view
+     and on every other tab. */
+  .mobile-sandbox-tools {
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    bottom: calc(var(--drawer-peek, 48px) + 10px);
+    z-index: 4;
+    padding: 8px 10px;
+    background: rgba(255, 255, 255, 0.96);
+    border-radius: 12px;
+    box-shadow: 0 2px 12px rgba(15, 23, 42, 0.18);
+  }
+
+  .dashboard.mobile-sandbox-active:not(.mobile-data-view) .mobile-sandbox-tools {
+    display: block;
+  }
+
+  .mobile-sandbox-tools .sandbox-controls {
+    gap: 6px;
+  }
+
+  .mobile-sandbox-tools .sandbox-hex-tool-fieldset {
+    margin: 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+  }
+
+  .mobile-sandbox-tools .sandbox-hex-tool-legend {
+    display: none;
+  }
+
+  .mobile-sandbox-tools .sandbox-hex-count {
+    margin: 0;
+    font-size: 0.72rem;
+  }
+
+  /* Phones keep the scenario controls wrapping (forced single-line is a
+     desktop-only layout). */
+  .scenario-subtab-row {
+    flex-wrap: wrap;
+  }
 }
